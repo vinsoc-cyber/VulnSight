@@ -340,6 +340,41 @@ class TestApiTokens(AccountsTestCase):
         self.assertTrue(accounts.delete_api_token(token_id))
         self.assertEqual(accounts.list_api_tokens(), [])
 
+    def test_an_owner_scopes_what_can_be_revoked_or_deleted(self):
+        """`owner=None` is the command line, which already holds
+        DATABASE_URL and is the operator path. `owner=someone` is the HTTP
+        API, where accounts are peers: one peer must not end another's
+        running script or erase the record their token existed."""
+        alice = accounts.create_user("alice@example.test", "correct horse battery")
+        bob = accounts.create_user("bob@example.test", "correct horse battery")
+        accounts.create_api_token("alice's cron", created_by=alice)
+        token_id = accounts.list_api_tokens()[0]["id"]
+
+        self.assertFalse(accounts.revoke_api_token(token_id, owner=bob))
+        self.assertFalse(accounts.delete_api_token(token_id, owner=bob))
+        self.assertEqual(accounts.list_api_tokens()[0]["state"], "live",
+                         "a peer ended someone else's token")
+
+        self.assertTrue(accounts.revoke_api_token(token_id, owner=alice))
+        self.assertTrue(accounts.delete_api_token(token_id, owner=alice))
+        self.assertEqual(accounts.list_api_tokens(), [])
+
+    def test_a_token_with_no_creator_is_everybodys(self):
+        """The command line writes no creator, so scoping to one would
+        leave those rows actionable by nobody through the API at all."""
+        bob = accounts.create_user("bob@example.test", "correct horse battery")
+        accounts.create_api_token("from the operator's shell")
+        token_id = accounts.list_api_tokens()[0]["id"]
+        self.assertTrue(accounts.revoke_api_token(token_id, owner=bob))
+        self.assertTrue(accounts.delete_api_token(token_id, owner=bob))
+
+    def test_the_command_line_is_not_scoped(self):
+        alice = accounts.create_user("alice@example.test", "correct horse battery")
+        accounts.create_api_token("alice's cron", created_by=alice)
+        token_id = accounts.list_api_tokens()[0]["id"]
+        self.assertTrue(accounts.revoke_api_token(token_id))
+        self.assertTrue(accounts.delete_api_token(token_id))
+
     def test_the_password_check_reads_the_hash_fresh(self):
         """A password changed in another browser takes effect here at once,
         so the check cannot be satisfied by an old session's idea of it."""

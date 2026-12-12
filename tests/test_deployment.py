@@ -588,6 +588,34 @@ class TestDependenciesArePinnedExactly(unittest.TestCase):
                 self.assertIn(name, names)
 
 
+class TestTheBaseImageIsPinnedByDigest(unittest.TestCase):
+    """A tag is mutable: the same `python:3.12-slim-bookworm` resolves to
+    different bytes over time, so two builds from one commit are not the
+    same image and a re-pushed upstream tag arrives without a word.
+
+    Offline, like the rest of the suite: this asserts the shape of the pin,
+    not what the registry says today. `tools/check_base_image.py` is the
+    one that asks, by hand, because a digest that nobody ever raises is how
+    OS security updates stop arriving."""
+
+    def test_the_from_line_names_a_digest_as_well_as_a_tag(self):
+        from_lines = [line for line in _read("Dockerfile").splitlines()
+                      if line.startswith("FROM ")]
+        self.assertEqual(len(from_lines), 1, from_lines)
+        self.assertRegex(
+            from_lines[0],
+            r"^FROM [^\s:@]+:[^\s@]+@sha256:[0-9a-f]{64}$",
+            "the base image is on a mutable tag")
+
+    def test_there_is_a_way_to_find_out_the_pin_has_gone_stale(self):
+        """The cost of a digest is that nothing updates it by itself. A pin
+        with no way to check it is worse than the tag it replaced."""
+        tool = os.path.join(ROOT, "tools", "check_base_image.py")
+        self.assertTrue(os.path.exists(tool), "nothing can tell you the pin is behind")
+        self.assertIn("check_base_image.py", _read("Dockerfile"),
+                      "the Dockerfile does not say how to raise its own pin")
+
+
 class TestEveryFileTheDocsAskForIsIgnored(unittest.TestCase):
     """A credential the documentation tells the operator to create in the
     working directory is one `git add -A` from a public commit, and this

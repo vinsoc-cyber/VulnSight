@@ -312,28 +312,50 @@ def api_token_valid(token: str | None) -> bool:
     return valid
 
 
-def revoke_api_token(token_id: int) -> bool:
+#: Who may act on a token through the API. `None` means nobody is named,
+#: which is the command line: `python -m modules.admin token revoke ID`
+#: already requires DATABASE_URL, the credential this whole deployment is
+#: built on, so it is the operator path and stays unscoped.
+#:
+#: A token with no creator was minted from that command line and has no
+#: account to belong to, so every signed-in person may act on it. One with
+#: a creator belongs to them: accounts here are peers with no roles, and a
+#: peer breaking a colleague's running script, or erasing the record that
+#: their token ever existed, is not something the flat model licenses. The
+#: record is the point of keeping a revoked row at all.
+_OWNED_BY = " AND (created_by IS NULL OR created_by = %s)"
+
+
+def revoke_api_token(token_id: int, *, owner: User | None = None) -> bool:
+    where, params = "", (token_id,)
+    if owner is not None:
+        where, params = _OWNED_BY, (token_id, owner.id)
     with db.autocommit() as conn:
         cur = conn.execute(
             "UPDATE api_tokens SET revoked_at = now() "
-            "WHERE id = %s AND revoked_at IS NULL",
-            (token_id,),
+            "WHERE id = %s AND revoked_at IS NULL" + where,
+            params,
         )
         revoked = bool(cur.rowcount)
     _forget_all()
     return revoked
 
 
-def delete_api_token(token_id: int) -> bool:
+def delete_api_token(token_id: int, *, owner: User | None = None) -> bool:
     """Remove a token's row entirely. True when there was one to remove.
 
     Revoking keeps the record: who made it, what used it, when it stopped.
     Deleting throws that away, which is why the caller asks for a password
-    first. The lookup cache is cleared either way, so a deleted token stops
-    being accepted at once rather than within 30 seconds.
+    first. That password is the *acting* person's, which answers a borrowed
+    unlocked browser and not a second account, so `owner` is what answers
+    the second account. The lookup cache is cleared either way, so a deleted
+    token stops being accepted at once rather than within 30 seconds.
     """
+    where, params = "", (token_id,)
+    if owner is not None:
+        where, params = _OWNED_BY, (token_id, owner.id)
     with db.autocommit() as conn:
-        cur = conn.execute("DELETE FROM api_tokens WHERE id = %s", (token_id,))
+        cur = conn.execute("DELETE FROM api_tokens WHERE id = %s" + where, params)
         deleted = bool(cur.rowcount)
     _forget_all()
     return deleted

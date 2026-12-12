@@ -2019,6 +2019,69 @@ class TestTokensAreManagedFromTheBrowser(_AppCase):
             other.get("/api/v1/osv/status",
                       headers={"Authorization": f"Bearer {minted}"}).status_code, 200)
 
+    def _second_account(self):
+        """A second signed-in person on their own client. Accounts here are
+        peers: there are no roles, and this is the only way to find out what
+        one peer can do to another's credential."""
+        other = accounts.create_user("colleague@example.test", PASSWORD)
+        client = self.app.test_client()
+        client.set_cookie(app_module.SESSION_COOKIE, accounts.create_session(other))
+        return client
+
+    def test_a_peer_sees_the_inventory_but_cannot_act_on_it(self):
+        """Listing stays complete: the inventory is what the dialog is for,
+        and an operator should see a token they cannot act on. What a peer
+        must not do is end a colleague's running script, or erase the record
+        that their token ever existed, which is the point of keeping a
+        revoked row at all. The password the delete asks for is the acting
+        person's, so it answers a borrowed browser and not a second
+        account."""
+        mine = self.client.post(
+            "/api/v1/tokens", json={"label": "nightly cron"}).get_json()["token"]
+        token_id = accounts.list_api_tokens()[0]["id"]
+        peer = self._second_account()
+
+        listed = peer.get("/api/v1/tokens").get_json()["tokens"]
+        self.assertEqual([t["label"] for t in listed], ["nightly cron"])
+        self.assertFalse(listed[0]["mine"], "a peer was offered the actions")
+
+        self.assertEqual(
+            peer.post(f"/api/v1/tokens/{token_id}/revoke", json={}).status_code, 404)
+        self.assertEqual(
+            peer.post(f"/api/v1/tokens/{token_id}/delete",
+                      json={"password": PASSWORD}).status_code, 404)
+
+        # Still live, still listed, still working.
+        self.assertEqual(accounts.list_api_tokens()[0]["state"], "live")
+        anonymous = self._make(signed_in=False)
+        self.assertEqual(
+            anonymous.get("/api/v1/osv/status",
+                          headers={"Authorization": f"Bearer {mine}"}).status_code, 200)
+
+    def test_the_person_who_minted_it_still_can(self):
+        self.client.post("/api/v1/tokens", json={"label": "nightly cron"})
+        token_id = accounts.list_api_tokens()[0]["id"]
+        listed = self.client.get("/api/v1/tokens").get_json()["tokens"]
+        self.assertTrue(listed[0]["mine"])
+        self.assertEqual(
+            self.client.post(f"/api/v1/tokens/{token_id}/revoke", json={}).status_code,
+            200)
+        self.assertEqual(
+            self.client.post(f"/api/v1/tokens/{token_id}/delete",
+                             json={"password": PASSWORD}).status_code, 200)
+
+    def test_a_token_the_command_line_minted_belongs_to_whoever_is_there(self):
+        """`python -m modules.admin token ...` writes no creator. Scoping
+        the actions to a creator that does not exist would leave those rows
+        actionable by nobody at all."""
+        accounts.create_api_token("from the operator's shell")
+        token_id = accounts.list_api_tokens()[0]["id"]
+        peer = self._second_account()
+        listed = peer.get("/api/v1/tokens").get_json()["tokens"]
+        self.assertTrue(listed[0]["mine"])
+        self.assertEqual(
+            peer.post(f"/api/v1/tokens/{token_id}/revoke", json={}).status_code, 200)
+
     def test_what_comes_back_runs_when_pasted(self):
         """The point of minting from the browser: not a secret to go and read
         the reference about, but a command that works."""

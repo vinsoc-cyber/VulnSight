@@ -185,7 +185,56 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
         "test_frontend_unit",
     ),
 
+    # --- what one account can do to another --------------------------------
+    (
+        # Accounts here are peers with no roles, which licenses spending the
+        # AI budget and not ending a colleague's running script. Deleting
+        # goes further: it erases the record that the token existed, which
+        # is the whole reason a revoked row is kept, and the password it
+        # asks for is the acting person's, so it answers a borrowed browser
+        # and not a second account.
+        "one account can revoke and delete another account's API tokens",
+        [("modules/accounts.py",
+          '    where, params = "", (token_id,)\n'
+          "    if owner is not None:\n"
+          "        where, params = _OWNED_BY, (token_id, owner.id)\n"
+          "    with db.autocommit() as conn:\n"
+          "        cur = conn.execute(\n"
+          '            "UPDATE api_tokens SET revoked_at = now() "',
+          '    where, params = "", (token_id,)\n'
+          "    with db.autocommit() as conn:\n"
+          "        cur = conn.execute(\n"
+          '            "UPDATE api_tokens SET revoked_at = now() "'),
+         ("modules/accounts.py",
+          '    where, params = "", (token_id,)\n'
+          "    if owner is not None:\n"
+          "        where, params = _OWNED_BY, (token_id, owner.id)\n"
+          "    with db.autocommit() as conn:\n"
+          '        cur = conn.execute("DELETE FROM api_tokens WHERE id = %s" + where, params)',
+          '    where, params = "", (token_id,)\n'
+          "    with db.autocommit() as conn:\n"
+          '        cur = conn.execute("DELETE FROM api_tokens WHERE id = %s" + where, params)')],
+        "test_accounts",
+    ),
+    (
+        "the dialog offers actions on a token the server will refuse",
+        [("frontend/src/tokens.ts",
+          "  const mine = token.mine !== false;",
+          "  const mine = true;")],
+        "test_frontend_unit",
+    ),
+
     # --- what ships, and what must not -------------------------------------
+    (
+        # A tag is mutable: the same name resolves to different bytes over
+        # time, so two builds from one commit are not the same image and a
+        # re-pushed upstream tag arrives without a word.
+        "the base image goes back to a mutable tag",
+        [("Dockerfile",
+          "FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+          "FROM python:3.12-slim-bookworm")],
+        "test_deployment",
+    ),
     (
         # docker-compose.yml tells the operator to run
         # `gh auth token > .gh_token`, which leaves a live PAT in the working
