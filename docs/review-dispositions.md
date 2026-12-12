@@ -28,12 +28,12 @@ checkout; the numbers are from the last run.
 
 | What | Command | Result |
 |---|---|---|
-| Tests | `python -m unittest discover -s tests -p "test_*.py"` | 1550 pass |
+| Tests | `python -m unittest discover -s tests -p "test_*.py"` | 1584 pass |
 | Frontend | `npm ci && npm run check` (types, eslint, stylelint, node tests, build drift) | pass |
 | Lint | `ruff check .` | clean |
 | Types | `pyright` | 0 errors |
 | Coverage | `python -m coverage run -m unittest discover -s tests && python -m coverage report` | 91% (branch) |
-| **Fixes are really locked** | `python tools/revert_checks.py` | **319/319 caught** (2026-12-12) |
+| **Fixes are really locked** | `python tools/revert_checks.py` | **336/336 caught** (2026-12-12) |
 
 The `caught` figure is read from `docs/revert-results.json`, which
 `tools/revert_checks.py` writes when it runs the whole battery.
@@ -50,7 +50,7 @@ module unpatched first now and reports `BASELINE RED` instead.
 The last row is the one that matters. A green suite says nothing about
 *which* fixes it defends: the suite was green before these fixes too, because
 it did not test the broken behaviour. `tools/revert_checks.py` re-introduces
-each of 319 named bugs in the working tree, runs the test module that is
+each of 336 named bugs in the working tree, runs the test module that is
 supposed to notice, and requires it to go **red**. A fix whose revert leaves
 the suite green is not covered, whatever this table says; that check found
 three such gaps on its first run, and they were closed rather than argued
@@ -299,7 +299,7 @@ must report all of them caught.
 
 <!-- begin generated check index -->
 
-## The 319 checks, by area
+## The 336 checks, by area
 
 Generated from `tools/checks/` by `tools/sync_check_counts.py`; a
 test fails if it drifts. Each line is a bug that was really in this
@@ -688,5 +688,27 @@ codebase and the test module that now refuses to let it back in.
 | a refused URL renders as a dead link to # | `tests/test_frontend_unit.py` |
 | a short CWE row makes "undefined" searchable | `tests/test_frontend_unit.py` |
 | the GHSA cannot-rank warning fires when nothing was cut | `tests/test_search_service.py` |
+
+### The security audit: secrets that travel, input that steers, budgets that bound (17)
+
+| Reverting this | is caught by |
+|---|---|
+| the NVD API key follows a redirect to any host | `tests/test_nvd_client.py` |
+| a non-ASCII repository name reaches the GitHub lookup | `tests/test_repos.py` |
+| one repository name can sink a whole board | `tests/test_ghsa_client.py` |
+| one OSV query can walk and inflate a whole ecosystem | `tests/test_osv_client.py` |
+| a walk that was cut short is handed over as a complete answer | `tests/test_search_service.py` |
+| the AI cost cap counts planned calls rather than spent ones | `tests/test_ai_classifier.py` |
+| each category gets the whole request's AI budget again | `tests/test_ai_classifier.py` |
+| an upstream chooses how much memory a response takes | `tests/test_http_retry.py` |
+| the session cookie loses Secure on a platform that serves only HTTPS | `tests/test_app.py` |
+| a TLS deployment never announces HSTS | `tests/test_app.py` |
+| a whole deployment shares one rate-limit bucket | `tests/test_security.py` |
+| publishing the development server past loopback says nothing | `tests/test_security.py` |
+| a key served under a fingerprint that is not its own | `tests/test_ai_store.py` |
+| a second account is handed the query the first one was running | `tests/test_frontend_unit.py` |
+| the file the operator is told to put a GitHub token in is committable | `tests/test_deployment.py` |
+| the libraries on the request path float again | `tests/test_deployment.py` |
+| the production HTTP server is pinned where no tool looks | `tests/test_deployment.py` |
 
 <!-- end generated check index -->
