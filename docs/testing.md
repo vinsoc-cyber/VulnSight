@@ -1,7 +1,7 @@
 # Testing
 
 ```bash
-.venv/bin/python -m unittest discover -s tests        # 1508 tests: 1347 offline + 161 browser
+.venv/bin/python -m unittest discover -s tests        # 1550 tests: 1389 offline + 161 browser
 .venv/bin/python -m unittest discover -s tests -v     # with names
 .venv/bin/python tests/test_app.py                    # a single file
 ```
@@ -19,9 +19,10 @@ GHSA, NVD, OSV and the AI provider are all mocked.
 | `test_search_service.py` | 107 | query parsing, merge/dedupe, sort, filters, per-source degradation |
 | `test_repos.py` | 12 | which repository an advisory is about: forge URLs, pages that are not repositories, one project spelled two ways |
 | `test_ranking.py` | 19 | the order a board is read in: count, then recency; severity reported and not ranked on; the window |
-| `test_repo_board.py` | 39 | a board is built, kept, re-served and refreshed, and says how old it is |
+| `test_repo_board.py` | 49 | a board is built, kept, re-served and refreshed, and says how old it is |
 | `test_cli.py` | 28 | the terminal commands: what they print, what reaches the service, and that a bad day ends in a sentence |
-| `test_repo_kind.py` | 18 | what a repository is, read from its own words: the two readings that look obvious and are wrong |
+| `test_repo_kind.py` | 29 | what a repository is, read from its own words: the two readings that look obvious and are wrong |
+| `test_deps_dev.py` | 21 | the registry answer, and every way it can fail to arrive without being read as zero |
 | `test_ai_classifier.py` | 134 | prompt fence, verdict aggregation, key rotation, cooldowns kept in the database, the stored provider winning over the environment, cost cap |
 | `test_app.py` | 142 | routes, guards, `/api/v1` aliases, job endpoints, JSON errors; every element `frontend/src` looks up is on the page once, the pages carry nothing the CSP refuses and every asset they name is served; sign-in, the session cookie, bearer tokens, the auth check on every route, `503` when the database drops mid-request |
 | `test_cwe_categories.py` | 47 | taxonomy invariants, `cwe:<id>`, picker catalog, keyword precision |
@@ -325,7 +326,7 @@ not test the broken behaviour.
 .venv/bin/python tools/revert_checks.py cooldown   # one, by label
 ```
 
-For each of 310 named bugs it re-introduces the bug in the working tree, runs the
+For each of 319 named bugs it re-introduces the bug in the working tree, runs the
 test module that should notice, and requires the suite to go **red**, then
 restores the file. A revert that leaves the suite green means that fix is not
 covered, whatever any summary claims. A revert whose module runs out of

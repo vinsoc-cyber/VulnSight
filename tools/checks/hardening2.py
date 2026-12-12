@@ -279,6 +279,97 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
     ),
     # --- what a repository is ----------------------------------------------
     (
+        # "deps.dev has not processed a version of this yet" and "nothing
+        # depends on this" are one line apart here and opposite in
+        # meaning: the second one puts `application` on the row.
+        "no dependent data is read as nothing depending on it",
+        [("modules/repo_kind.py",
+          "    if any(f.published and f.dependents is None for f in facts):\n"
+          "        return None\n",
+          "")],
+        "test_repo_kind",
+    ),
+    (
+        # org.apache.tomcat:tomcat-catalina is on Maven Central with two
+        # dependents and Tomcat is not a library.
+        "a handful of dependents is read as a library again",
+        [("modules/repo_kind.py",
+          "    depended_on = [f for f in facts if (f.dependents or 0) >= LIBRARY_DEPENDENTS]",
+          "    depended_on = [f for f in facts if (f.dependents or 0) > 0]")],
+        "test_repo_kind",
+    ),
+    (
+        # The registry is the only evidence that costs a request, so it is
+        # asked last and only about projects that say nothing themselves.
+        "the registry is asked about a question the project already settled",
+        [("modules/repo_kind.py",
+          "    for found in (_packages_say(packages or []),",
+          "    if registry is not None:\n"
+          "        found = _registry_says(registry())\n"
+          "        if found is not None:\n"
+          "            return found\n"
+          "    for found in (_packages_say(packages or []),")],
+        "test_repo_kind",
+    ),
+    (
+        # A 404 is the answer to the published question. Counted as a
+        # failure, three unpublished packages stop the run.
+        "a package the registry does not have counts as a failed request",
+        [("modules/deps_dev.py",
+          "            if exc.code == 404:\n                return b\"\"",
+          "            if False:\n                return b\"\"")],
+        "test_deps_dev",
+    ),
+    (
+        # The dependents endpoint lags the newest release by weeks, so
+        # asking only about it answers nothing for every live project.
+        "only the newest version is asked for a dependent count",
+        [("modules/deps_dev.py",
+          "    picked = [*default, names[len(names) // 2], names[len(names) * 3 // 4]]",
+          "    picked = list(default)")],
+        "test_deps_dev",
+    ),
+    (
+        # A board build asks about dozens of coordinates; a cache write
+        # that throws would take the board down with it.
+        "a registry answer that cannot be kept takes the board with it",
+        [("modules/deps_dev.py",
+          "    try:\n        _write_cached(fact)\n"
+          "    except db.DatabaseNotConfigured:\n        return\n",
+          "    _write_cached(fact)\n    if False:\n        return\n")],
+        "test_deps_dev",
+    ),
+    (
+        # A coordinate without its registry cannot be looked up, and
+        # "nothing depends on it" is only a fact if the right registry was
+        # asked.
+        "the ecosystem is dropped from the coordinate",
+        [("modules/repo_board.py",
+          '                    (str(ecosystem).lower(), name)] += 1',
+          '                    ("", name)] += 1')],
+        "test_repo_board",
+    ),
+    (
+        # The first artifact an advisory happened to name is not the one
+        # that says most about the project.
+        "the coordinates stop being ordered by how often they are named",
+        [("modules/repo_board.py",
+          "    return {repo: [pair for pair, _ in seen.most_common()]\n"
+          "            for repo, seen in counted.items()}",
+          "    return {repo: list(seen) for repo, seen in counted.items()}")],
+        "test_repo_board",
+    ),
+    (
+        # Without one budget for the build, a dead deps.dev is one timeout
+        # per row inside a single request.
+        "the registry lookups in one build stop sharing a budget",
+        [("modules/repo_board.py",
+          "    classify_rows(rows, coordinates_by_repo(found, rows),\n"
+          "                  budget=deps_dev.Budget())",
+          "    classify_rows(rows, coordinates_by_repo(found, rows))")],
+        "test_repo_board",
+    ),
+    (
         # "Build cross-platform web apps" describes a tool for building
         # applications, not an application.
         "a tool for building applications is read as one again",

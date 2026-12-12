@@ -14,12 +14,14 @@ refreshes it when they want today's; otherwise it ages out on its own.
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import logging
 import time
 
-from . import cache, db, ghsa_client as ghsa, ranking, records as records_mod, repo_kind
+from . import (cache, db, deps_dev, ghsa_client as ghsa, ranking,
+               records as records_mod, repo_kind)
 from .cwe_categories import ECOSYSTEMS, resolve_cwes
 
 logger = logging.getLogger(__name__)
@@ -60,14 +62,20 @@ def query_key(categories: list[str], ecosystem: str, years: int) -> str:
 CLASSIFY_ROWS = 60
 
 
-def classify_rows(rows: list[dict], packages_by_repo: dict[str, list[str]],
-                  limit: int = CLASSIFY_ROWS) -> None:
+def classify_rows(rows: list[dict], coordinates: dict[str, list[tuple[str, str]]],
+                  limit: int = CLASSIFY_ROWS,
+                  budget: deps_dev.Budget | None = None) -> None:
     """Give each of the first *limit* rows a kind, in place.
 
     Rows past the limit are marked `unknown` with a reason that says so,
     rather than left without the field: a row whose kind is missing and a
     row whose kind could not be decided look identical to a filter, and
     only one of them is a fact about the project.
+
+    `budget` is the time the registry lookups may take between them, for
+    the rows that reach them. They are the only part of this that leaves
+    the process twice per row, and a board is worth more late than not at
+    all, so a dead deps.dev costs labels rather than the build.
     """
     for index, row in enumerate(rows):
         if index >= limit:
@@ -75,11 +83,17 @@ def classify_rows(rows: list[dict], packages_by_repo: dict[str, list[str]],
                         "kind_reason": "too far down the board to have been looked up"})
             continue
         facts = ghsa.fetch_repo_facts(row["repo"]) or {}
+        mine = coordinates.get(row["repo"], [])
         verdict = repo_kind.classify(
             row["repo"],
             description=facts.get("description", ""),
             topics=facts.get("topics", []),
-            packages=packages_by_repo.get(row["repo"], []),
+            packages=[name for _, name in mine],
+            # Bound to the row rather than read from the loop variable:
+            # classify calls this before the next iteration, so closing
+            # over it happens to work, which is not a reason to write the
+            # shape of a late-binding bug.
+            registry=lambda coords=mine: deps_dev.facts_for(coords, budget=budget),
         )
         row.update(verdict.as_dict())
 
@@ -283,25 +297,39 @@ def build_board(body: dict, *, force: bool = False) -> dict:
                        "the AI column", exc_info=True)
         verdicts = {}
     rows = ranking.rank_repos(found, years=years, verdicts=verdicts)
-    classify_rows(rows, packages_by_repo(found, rows))
+    classify_rows(rows, coordinates_by_repo(found, rows),
+                  budget=deps_dev.Budget())
     built_at = write_board(key, query, rows, len(found))
     return _payload(query, rows, len(found), built_at, limit, kinds, cached=False)
 
 
-def packages_by_repo(records: list[dict], rows: list[dict]) -> dict[str, list[str]]:
-    """The package names each repository's advisories name, for the rules
-    that read a coordinate rather than prose."""
+def coordinates_by_repo(records: list[dict],
+                        rows: list[dict]) -> dict[str, list[tuple[str, str]]]:
+    """The `(ecosystem, package)` coordinates each repository's advisories
+    name, most often named first.
+
+    Ordered by how many advisories name them, because a repository
+    publishes several artifacts and the first one an advisory happened to
+    mention is not the one that says most about the project. The ecosystem
+    rides along: a registry lookup needs to know which registry, and
+    "nothing depends on it" is only a fact if the right one was asked.
+    """
     by_id = {row_id: row["repo"] for row in rows for row_id in row["advisory_ids"]}
-    found: dict[str, list[str]] = {}
+    counted: dict[str, collections.Counter] = {}
     for record in records:
         repo = by_id.get(record.get("advisory_id"))
         if repo is None:
             continue
         for package in record.get("packages") or []:
             name = (package or {}).get("name")
+            ecosystem = (package or {}).get("ecosystem") or ""
             if isinstance(name, str) and name:
-                found.setdefault(repo, []).append(name)
-    return found
+                counted.setdefault(repo, collections.Counter())[
+                    (str(ecosystem).lower(), name)] += 1
+    # most_common breaks ties by insertion order, which is the order the
+    # advisories came back in, so one board is one answer.
+    return {repo: [pair for pair, _ in seen.most_common()]
+            for repo, seen in counted.items()}
 
 
 def aggregate_verdicts(by_category: dict) -> dict:
