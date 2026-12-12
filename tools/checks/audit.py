@@ -122,6 +122,16 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
         "test_app",
     ),
     (
+        # The platform adds its own at the edge, after this response has
+        # left, so setdefault cannot see it: sending one here replaced two
+        # years with preload by one year without.
+        "the app overrides a stronger HSTS header the platform sends",
+        [("app.py",
+          "        if _secure_cookies() and not security.on_vercel():",
+          "        if _secure_cookies():")],
+        "test_app",
+    ),
+    (
         # There is no proxy to configure there and no peer address to see:
         # every request arrives from the platform, so one stranger's ten
         # wrong passwords answered 429 to everybody's sign-in.

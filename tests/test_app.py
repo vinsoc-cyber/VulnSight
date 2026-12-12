@@ -781,7 +781,11 @@ class TestFlaskApp(_AppCase):
             ("plain http", {}, {}, False),
             ("https", {}, {"base_url": "https://localhost"}, True),
             ("forced by the operator", {"VULNSIGHT_SECURE_COOKIES": "1"}, {}, True),
-            ("on Vercel", {"VERCEL": "1"}, {}, True),
+            # The platform sends a stronger one of its own, two years with
+            # `preload`, added at the edge where setdefault cannot see it.
+            # Measured on the deployment: this header replaced it and
+            # halved the max-age.
+            ("on Vercel, which sends its own", {"VERCEL": "1"}, {}, False),
         ):
             with self.subTest(label), mock.patch.dict(os.environ, env):
                 r = client.get("/login", **request)

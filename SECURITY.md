@@ -212,9 +212,10 @@ Relevant knobs ([Configuration](docs/configuration.md) has them all):
   outage or page the operator; anything else is a `500` logged with its
   traceback.
 - `Strict-Transport-Security` whenever the connection carries it, on the
-  same condition as the cookie's `Secure` flag, so the two cannot disagree.
-  Never over plain http, where announcing it would pin loopback to https in
-  the operator's browser for every other project on that address.
+  same condition as the cookie's `Secure` flag. Never over plain http, where
+  announcing it would pin loopback to https in the operator's browser for
+  every other project on that address; and not on Vercel, which sends a
+  stronger one of its own at the edge, where this one would replace it.
 - CSP (`default-src 'self'`, `script-src 'self'` + per-response nonce,
   `style-src 'self'` with no inline styles, `form-action 'self'`),
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a restrictive
