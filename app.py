@@ -419,10 +419,17 @@ def create_app():
         # Only when the connection is one: announcing HSTS over plain http
         # is ignored by browsers, and sending it from a loopback checkout
         # would pin 127.0.0.1 to https in the operator's own browser for
-        # every other project on that address. The condition is the one the
-        # session cookie's Secure flag uses, so the two cannot disagree.
-        # Vercel sends its own; setdefault leaves whichever arrives first.
-        if _secure_cookies():
+        # every other project on that address. The condition is otherwise
+        # the one the session cookie's Secure flag uses, so the two cannot
+        # disagree about whether this connection carries TLS.
+        #
+        # Not on Vercel, where the platform sends a stronger one of its own
+        # (two years, with `preload`) at the edge. `setdefault` cannot see
+        # that, because it is added after this response leaves: measured on
+        # the deployment, this header replaced it and halved the max-age.
+        # The gap this closes is an operator's own TLS terminator in front
+        # of the image, which supplies nothing.
+        if _secure_cookies() and not security.on_vercel():
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         response.headers.setdefault(
