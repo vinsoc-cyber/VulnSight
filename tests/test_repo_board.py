@@ -17,7 +17,7 @@ from unittest import mock
 
 from pgtest import PgTestCase
 
-from modules import cache, db, ghsa_client as ghsa, repo_board
+from modules import cache, db, deps_dev, ghsa_client as ghsa, repo_board
 
 
 def advisory(ghsa_id, repo, *, published="2026-06-01T00:00:00Z", cwe="CWE-639",
@@ -257,6 +257,17 @@ class TestWhatEachRepositoryIs(BoardTestCase):
         with self.assertRaises(repo_board.BoardError):
             repo_board.parse_board_query({"categories": ["bac"], "kinds": "library"})
 
+    def test_a_build_bounds_what_the_registry_lookups_may_cost(self):
+        """Without one budget for the whole build, sixty rows against a
+        dead deps.dev is sixty timeouts inside one request."""
+        seen = []
+        with mock.patch.object(deps_dev, "facts_for",
+                               side_effect=lambda c, **kw: seen.append(kw.get("budget")) or []):
+            self.build({"categories": ["bac"]},
+                       found=[advisory("GHSA-p1", "github.com/busy/one")])
+        self.assertTrue(seen, "no row reached the registry at all")
+        self.assertIsInstance(seen[0], deps_dev.Budget)
+
     def test_rows_past_the_lookup_limit_say_why_they_have_no_kind(self):
         rows = [{"repo": f"github.com/r{n}/x", "advisory_ids": []} for n in range(3)]
         with mock.patch.object(ghsa, "fetch_repo_facts", return_value=None) as looked:
@@ -264,6 +275,105 @@ class TestWhatEachRepositoryIs(BoardTestCase):
         self.assertEqual(looked.call_count, 2)
         self.assertIn("too far down", rows[2]["kind_reason"])
         self.assertEqual(rows[2]["kind"], "unknown")
+
+
+class TestTheCoordinatesARepositoryPublishes(unittest.TestCase):
+    """What the registry rule is asked about. A coordinate without its
+    ecosystem cannot be looked up at all, and the order decides which
+    artifact speaks for the project."""
+
+    def records(self, *packages):
+        return [{"advisory_id": f"GHSA-{n}", "packages": list(p)}
+                for n, p in enumerate(packages)]
+
+    def test_the_ecosystem_travels_with_the_name(self):
+        rows = [{"repo": "acme/thing", "advisory_ids": ["GHSA-0"]}]
+        found = repo_board.coordinates_by_repo(
+            self.records([{"ecosystem": "MAVEN", "name": "org.x:y"}]), rows)
+        self.assertEqual(found, {"acme/thing": [("maven", "org.x:y")]})
+
+    def test_the_artifact_named_most_often_comes_first(self):
+        """A repository publishes several artifacts, and the first one an
+        advisory happened to mention is not the one that says most about
+        the project."""
+        rows = [{"repo": "acme/thing", "advisory_ids": ["GHSA-0", "GHSA-1", "GHSA-2"]}]
+        found = repo_board.coordinates_by_repo(self.records(
+            [{"ecosystem": "npm", "name": "rare"}],
+            [{"ecosystem": "npm", "name": "common"}],
+            [{"ecosystem": "npm", "name": "common"}],
+        ), rows)
+        self.assertEqual(found["acme/thing"][0], ("npm", "common"))
+
+    def test_an_advisory_belonging_to_no_row_is_skipped(self):
+        found = repo_board.coordinates_by_repo(
+            self.records([{"ecosystem": "npm", "name": "x"}]), [])
+        self.assertEqual(found, {})
+
+    def test_a_package_with_no_name_is_not_a_coordinate(self):
+        rows = [{"repo": "acme/thing", "advisory_ids": ["GHSA-0"]}]
+        found = repo_board.coordinates_by_repo(
+            self.records([{"ecosystem": "npm"}, {"name": ""}, None]), rows)
+        self.assertEqual(found, {})
+
+
+class TestTheRegistryIsOnlyAskedAboutOpenQuestions(unittest.TestCase):
+    """Two requests per row, and only the rows nothing else could decide.
+    A board that asked about all sixty would spend a minute to re-learn
+    what each project already says about itself."""
+
+    def rows(self, *repos):
+        return [{"repo": r, "advisory_ids": []} for r in repos]
+
+    def test_a_row_the_description_settles_costs_no_request(self):
+        rows = self.rows("acme/thing")
+        facts = {"description": "A self-hosted wiki", "topics": []}
+        with mock.patch.object(ghsa, "fetch_repo_facts", return_value=facts), \
+                mock.patch.object(deps_dev, "facts_for") as asked:
+            repo_board.classify_rows(rows, {"acme/thing": [("npm", "thing")]})
+        asked.assert_not_called()
+        self.assertEqual(rows[0]["kind"], "application")
+
+    def test_a_row_nothing_else_decides_is_asked_about(self):
+        rows = self.rows("acme/thing")
+        fact = deps_dev.RegistryFact("NPM", "npm", "thing", True, 0)
+        with mock.patch.object(ghsa, "fetch_repo_facts", return_value={}), \
+                mock.patch.object(deps_dev, "facts_for", return_value=[fact]) as asked:
+            repo_board.classify_rows(rows, {"acme/thing": [("npm", "thing")]})
+        asked.assert_called_once()
+        self.assertEqual(asked.call_args[0][0], [("npm", "thing")])
+        self.assertEqual(rows[0]["kind"], "application")
+
+    def test_each_row_is_asked_about_its_own_coordinates(self):
+        """Read from the loop variable instead of bound to the row, every
+        row would be classified on the last row's packages."""
+        rows = self.rows("acme/one", "acme/two")
+        seen = []
+        with mock.patch.object(ghsa, "fetch_repo_facts", return_value={}), \
+                mock.patch.object(deps_dev, "facts_for",
+                                  side_effect=lambda c, **kw: seen.append(c) or []):
+            repo_board.classify_rows(rows, {"acme/one": [("npm", "one")],
+                                            "acme/two": [("npm", "two")]})
+        self.assertEqual(seen, [[("npm", "one")], [("npm", "two")]])
+
+    def test_a_row_past_the_lookup_limit_is_not_asked_about(self):
+        rows = self.rows("acme/one", "acme/two")
+        with mock.patch.object(ghsa, "fetch_repo_facts", return_value={}), \
+                mock.patch.object(deps_dev, "facts_for", return_value=[]) as asked:
+            repo_board.classify_rows(rows, {"acme/one": [("npm", "one")],
+                                            "acme/two": [("npm", "two")]}, limit=1)
+        self.assertEqual(asked.call_count, 1)
+
+    def test_one_budget_covers_the_whole_board(self):
+        """Per row, a dead deps.dev would cost sixty timeouts instead of
+        three."""
+        rows = self.rows("acme/one", "acme/two", "acme/three")
+        budgets = []
+        with mock.patch.object(ghsa, "fetch_repo_facts", return_value={}), \
+                mock.patch.object(deps_dev, "facts_for",
+                                  side_effect=lambda c, **kw: budgets.append(kw["budget"]) or []):
+            repo_board.classify_rows(rows, {r["repo"]: [("npm", "x")] for r in rows},
+                                     budget=deps_dev.Budget())
+        self.assertEqual(len({id(b) for b in budgets}), 1)
 
 
 class TestTheAiCountCoversEveryClassAsked(unittest.TestCase):

@@ -358,6 +358,29 @@ CREATE TABLE repo_rankings (
 """
 
 
+# What a package registry knows about a coordinate: whether it is published
+# at all, and how many published packages depend on it. Asked of deps.dev,
+# which is free and needs no key, and kept because a board build asks about
+# dozens of coordinates and the answer moves by fractions of a percent in a
+# week.
+#
+# Keyed by (system, name) rather than by repository: two repositories can
+# name the same coordinate, and the fact is about the coordinate.
+# `dependents` is nullable because "deps.dev has not processed a version of
+# this yet" is a different answer from zero, and reading the first as the
+# second would put a label on a board that nothing measured.
+_V6_PACKAGE_REGISTRY_FACTS = """
+CREATE TABLE package_registry_facts (
+    system     text NOT NULL,
+    name       text NOT NULL,
+    published  boolean NOT NULL,
+    dependents integer,
+    fetched_at double precision NOT NULL,
+    PRIMARY KEY (system, name)
+);
+"""
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial schema", _V1_INITIAL),
     Migration(2, "rate limit function", _V2_RATE_LIMIT_FUNCTION),
@@ -365,6 +388,8 @@ MIGRATIONS: tuple[Migration, ...] = (
               _V3_TIMEOUTS_AND_RATE_LIMIT_PRUNE),
     Migration(4, "api tokens expire", _V4_API_TOKEN_EXPIRY),
     Migration(5, "cached repository rankings", _V5_REPO_RANKINGS),
+    Migration(6, "what a registry says about a package",
+              _V6_PACKAGE_REGISTRY_FACTS),
 )
 
 #: Every application table, for maintenance and the test harness. Order is
@@ -383,4 +408,5 @@ TABLES: tuple[str, ...] = (
     "api_tokens",
     "rate_limit_hits",
     "repo_rankings",
+    "package_registry_facts",
 )

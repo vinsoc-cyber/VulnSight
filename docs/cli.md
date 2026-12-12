@@ -59,9 +59,23 @@ outrank five highs, because the question is which bug class recurs here.
 A kind is read from what the project says about itself, in the order the
 evidence is worth: the package coordinate its ecosystem made it use, then
 its topics, then its description, then its name. When none of those
-decide, the row says nothing rather than guessing, because a label that
-is confidently wrong is worse for targeting than no label. `--json`
-carries `kind_reason` for every row, which quotes the evidence.
+decide, one fact is left that is not the project's own words: whether
+anything can depend on it. A library is published to a registry and other
+published packages depend on it; an application is deployed. Open Source
+Insights (deps.dev) records that per coordinate, and a row can end up
+labelled `application` because its jar is not on Maven Central at all, or
+because nothing on npm depends on it.
+
+That reading only works in one direction. `org.apache.tomcat:tomcat-
+catalina` is on Maven Central with two dependents and Tomcat is not a
+library, so a small count decides nothing and the row stays blank. Nor is
+there anything to ask for a Go module or a Composer package, which
+deps.dev does not carry dependent data for.
+
+When nothing decides, the row says nothing rather than guessing, because
+a label that is confidently wrong is worse for targeting than no label.
+`--json` carries `kind_reason` for every row, which quotes the evidence,
+including the registry and the count when that is what decided it.
 
 ## When it cannot reach something
 

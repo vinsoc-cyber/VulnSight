@@ -1885,7 +1885,14 @@ class TestTheRepositoryBoard(_AppCase):
             self._raw("GHSA-a2", "github.com/busy/one", "critical"),
             self._raw("GHSA-b1", "github.com/quiet/two"),
         ]
-        with mock.patch("modules.ghsa_client.fetch_advisories", return_value=rows):
+        # The classifier asks GitHub what each repository says about
+        # itself and deps.dev what its registry says. Both are stubbed:
+        # a unit test that reaches the internet is slow when the network
+        # is there and red when it is not, and neither outcome is about
+        # the endpoint under test.
+        with mock.patch("modules.ghsa_client.fetch_advisories", return_value=rows), \
+                mock.patch("modules.ghsa_client.fetch_repo_facts", return_value=None), \
+                mock.patch("modules.deps_dev.facts_for", return_value=[]):
             return self.client.post("/api/v1/repos", json=body or {"categories": ["bac"]},
                                     **kwargs)
 

@@ -530,10 +530,22 @@ the same way.
 
 It is read from what the project says about itself: the package coordinate
 its ecosystem made it use, then its topics, then its description, then its
-name. `kind_reason` quotes the evidence, so a label can be disagreed with
-on its evidence rather than taken on faith, and a project that says nothing
-is `unknown` rather than assigned a default. Measured against the 26
-repositories of a real SSRF board: 21 right, 0 wrong, 5 unknown.
+name. A project that says none of those is asked about one more fact that
+is not its own words: whether anything can depend on it. Open Source
+Insights records, per coordinate, whether a package is published and how
+many published packages depend on it, and a coordinate that is absent from
+its registry or that nothing depends on is an `application`. The reading
+runs one way only: `org.apache.tomcat:tomcat-catalina` is published with
+two dependents and Tomcat is not a library, so counts between zero and a
+hundred decide nothing, and deps.dev carries no dependent data at all for
+Go or Composer.
+
+`kind_reason` quotes the evidence, so a label can be disagreed with on its
+evidence rather than taken on faith, and a project nothing decides is
+`unknown` rather than assigned a default. Measured against the 26
+repositories of a real SSRF board: 21 right, 0 wrong, 5 unknown. The
+registry evidence was measured separately, against the 19 repositories a
+live board left unlabelled on 12 December 2026: 6 labelled, 0 wrong.
 
 `kinds` serves only those kinds, filtered before `limit`, so asking for 10
 libraries gives ten libraries. It does not build a second board:

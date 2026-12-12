@@ -20,6 +20,12 @@ the topics and description its authors wrote, and the name they chose. None
 of it is an opinion about the code, and where a project says nothing the
 answer is `unknown` rather than a default.
 
+Where a project says nothing at all, one fact is still available that is
+neither prose nor a guess: whether anything can depend on it. A library is
+published to a registry and other published packages depend on it; an
+application is deployed. `modules/deps_dev.py` asks Open Source Insights
+for that, and `_registry_says` below reads the answer.
+
 Two readings that look obvious and are wrong, both found by measuring this
 against 28 real repositories: "Build cross-platform web apps" describes a
 tool for building applications rather than an application, and
@@ -29,7 +35,9 @@ tool for building applications rather than an application, and
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 LIBRARY = "library"
 APPLICATION = "application"
@@ -140,20 +148,85 @@ def _name_says(repo: str) -> Verdict | None:
     return None
 
 
+#: How many published packages have to depend on a coordinate before the
+#: registry is read as calling it a library. Measured on 12 December 2026
+#: against the 19 repositories a live board left unlabelled, where the two
+#: libraries in the sample scored 18,231 (dompurify) and 4,325 (vm2) and
+#: the next coordinate down was org.keycloak:keycloak-services at 65, for
+#: a product nobody would call a library. The gap is two orders of
+#: magnitude wide, so the line sits in it rather than at the edge of
+#: either side.
+LIBRARY_DEPENDENTS = 100
+
+
+def _registry_says(facts: list[Any]) -> Verdict | None:
+    """What a package registry's own records say, if they say anything.
+
+    Read in one direction only. `org.apache.tomcat:tomcat-catalina` is on
+    Maven Central with two dependents and Tomcat is not a library, so a
+    small non-zero count is read as nothing. Zero is different in kind: a
+    package nobody depends on is not reaching anyone as a dependency,
+    whatever its author calls it.
+
+    Takes anything carrying `name`, `registry`, `published` and
+    `dependents` rather than importing the client, so that the rule can be
+    read and tested without a network at the other end of it.
+    """
+    if not facts:
+        return None
+
+    depended_on = [f for f in facts if (f.dependents or 0) >= LIBRARY_DEPENDENTS]
+    if depended_on:
+        best = max(depended_on, key=lambda f: f.dependents)
+        return Verdict(LIBRARY, f"{best.dependents:,} packages on "
+                                f"{best.registry} depend on {best.name}")
+
+    # Every coordinate has to be conclusive, and conclusive here means
+    # absent from the registry or depended on by nothing at all. One
+    # artifact deps.dev could not answer for leaves the question open: the
+    # others being unused says nothing about the one that was not read.
+    # And a count between the two, like the 65 packages that depend on
+    # org.keycloak:keycloak-services, is the middle of the range this
+    # refuses to read in either direction.
+    if any(f.published and f.dependents is None for f in facts):
+        return None
+    if any(f.published and (f.dependents or 0) > 0 for f in facts):
+        return None
+
+    absent = next((f for f in facts if not f.published), None)
+    if absent is not None:
+        return Verdict(APPLICATION,
+                       f"its package {absent.name} is not published on "
+                       f"{absent.registry}, so nothing can depend on it")
+    unused = facts[0]
+    return Verdict(APPLICATION, f"no package on {unused.registry} depends on "
+                                f"{unused.name}")
+
+
 def classify(repo: str, *, description: str = "", topics: list[str] | None = None,
-             packages: list[str] | None = None) -> Verdict:
+             packages: list[str] | None = None,
+             registry: Callable[[], list[Any]] | None = None) -> Verdict:
     """What this repository is, and the evidence for it.
 
     The order is what the evidence is worth. A package coordinate is a fact
     the ecosystem enforced. A topic is the author choosing from a shared
     vocabulary, so it is read before their prose, which is written to sell
-    the project rather than to categorise it. A name is a convention and
-    comes last.
+    the project rather than to categorise it. A name is a convention. What
+    a registry records about the package comes last: it is a strong fact
+    but an indirect one, and it is the only one that costs a request.
     """
     for found in (_packages_say(packages or []),
                   _topics_say(topics or []),
                   _description_says(description or ""),
                   _name_says(repo)):
+        if found is not None:
+            return found
+    # Last, and a callable rather than a list, because it is the only
+    # evidence here that costs a network round trip. A project that says
+    # what it is settles the question for free; this is asked about the
+    # ones that say nothing.
+    if registry is not None:
+        found = _registry_says(registry())
         if found is not None:
             return found
     return Verdict(UNKNOWN, "nothing in the project says what it is")

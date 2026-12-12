@@ -106,7 +106,10 @@ An SSRF in `jackson-databind` is in every service that parses JSON with it;
 the same bug in GeoServer is in GeoServer. `kind` is that distinction:
 `library` arrives as a dependency (a framework, an SDK and a client all
 count), `application` is deployed, `plugin` extends another product, and
-`unknown` means the project does not say. `kind_reason` quotes the evidence.
+`unknown` means neither the project nor its registry says. `kind_reason`
+quotes the evidence, which is the project's own coordinate, topics,
+description or name, or else what deps.dev records about who depends on
+the package: `"no package on npm depends on nocodb"`.
 
 Three things to know before you act on a board:
 

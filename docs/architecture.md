@@ -23,7 +23,7 @@ app.py                    1046   Flask routes, sign-in, request guards, response
 modules/
   config.py                 64   minimal .env loader; the AI cost limits
   db.py                    621   connection pool, timeouts, circuit breaker, migrations
-  schema.py                386   the schema, as an append-only list of migrations
+  schema.py                412   the schema, as an append-only list of migrations
   crypto.py                235   AES-256-GCM for stored keys, scrypt passwords, token hashes
   accounts.py              379   users, browser sessions, API tokens
   ai_store.py              369   AI providers, their encrypted keys, key cooldowns
@@ -31,8 +31,9 @@ modules/
   search_service.py       1114   the pipeline: parse -> fetch -> merge -> sort -> enrich
   repos.py                  89   which repository an advisory is about
   ranking.py               152   repositories ranked by how often a class recurs
-  repo_board.py            341   building, keeping and re-serving a board
-  repo_kind.py             172   what a repository is: library, application, plugin
+  repo_board.py            369   building, keeping and re-serving a board
+  repo_kind.py             245   what a repository is: library, application, plugin
+  deps_dev.py              284   what a registry knows: is it published, does anything depend on it
   cli.py                   213   searching and ranking from a terminal
   query_filters.py         167   one filter vocabulary, applied after the merge
   records.py                69   per-record normalize guard shared by the clients

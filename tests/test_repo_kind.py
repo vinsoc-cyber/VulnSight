@@ -13,8 +13,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import unittest
+from functools import partial
 
-from modules import repo_kind
+from modules import deps_dev, repo_kind
 from modules.repo_kind import APPLICATION, LIBRARY, PLUGIN, UNKNOWN
 
 
@@ -161,6 +162,106 @@ class TestTheOrderOfEvidence(unittest.TestCase):
             APPLICATION)
         self.assertEqual(kind("acme/thing-sdk", description="A plugin for Jenkins"), PLUGIN)
         self.assertEqual(kind("acme/thing-sdk"), LIBRARY)
+
+
+class TestWhatARegistryKnows(unittest.TestCase):
+    """The last evidence, and the only one that is not the project's own
+    words: whether anything can actually depend on the thing. Every number
+    below was measured against deps.dev on 12 December 2026.
+    """
+
+    def fact(self, name, published=True, dependents=None, registry="npm"):
+        return deps_dev.RegistryFact("SYSTEM", registry, name, published, dependents)
+
+    def verdict(self, *facts, **kw):
+        return repo_kind.classify("acme/thing", registry=lambda: list(facts), **kw)
+
+    def test_a_package_nothing_can_depend_on_is_an_application(self):
+        """GeoServer's jars are not on Maven Central. Whatever its README
+        says, no build anywhere pulls one in."""
+        found = self.verdict(self.fact("org.geoserver:gs-wms", published=False,
+                                       registry="Maven Central"))
+        self.assertEqual(found.kind, APPLICATION)
+        self.assertIn("org.geoserver:gs-wms", found.reason)
+        self.assertIn("Maven Central", found.reason)
+
+    def test_a_package_nothing_does_depend_on_is_an_application(self):
+        """nocodb, weblate and langflow are all published and all have zero
+        dependents. They are deployed, not depended on."""
+        found = self.verdict(self.fact("nocodb", dependents=0))
+        self.assertEqual(found.kind, APPLICATION)
+        self.assertIn("nocodb", found.reason)
+
+    def test_a_package_thousands_depend_on_is_a_library(self):
+        found = self.verdict(self.fact("dompurify", dependents=18231))
+        self.assertEqual(found.kind, LIBRARY)
+        self.assertIn("18,231", found.reason)
+
+    def test_the_middle_of_the_range_is_read_as_nothing(self):
+        """org.apache.tomcat:tomcat-catalina is on Maven Central with two
+        dependents and Tomcat is not a library; org.keycloak:keycloak-
+        services has 65 and Keycloak is not one either. A rule that reads a
+        small count as evidence of a library puts a wrong label on both, and
+        a wrong label is worse than none."""
+        for count in (1, 2, 6, 18, 65, repo_kind.LIBRARY_DEPENDENTS - 1):
+            with self.subTest(dependents=count):
+                self.assertEqual(self.verdict(self.fact("x", dependents=count)).kind,
+                                 UNKNOWN)
+
+    def test_no_dependent_data_is_never_read_as_none_depending_on_it(self):
+        """deps.dev holds nothing about Go modules. "Not processed" and
+        "nothing depends on it" are one keystroke apart here and opposite
+        in meaning: the second one labels the repository."""
+        self.assertEqual(self.verdict(self.fact("github.com/x/y")).kind, UNKNOWN)
+
+    def test_one_artifact_with_no_answer_leaves_the_question_open(self):
+        """A repository publishing a used library and an artifact deps.dev
+        has not processed is not an application because one of the two came
+        back empty."""
+        self.assertEqual(
+            self.verdict(self.fact("a", dependents=0), self.fact("b")).kind, UNKNOWN)
+
+    def test_the_most_depended_on_artifact_decides(self):
+        """Angular's platform-server has 18 dependents and its core has
+        468. Reading the first coordinate an advisory happened to name
+        would decide the project on its least used piece."""
+        found = self.verdict(self.fact("@angular/platform-server", dependents=18),
+                             self.fact("@angular/core", dependents=468))
+        self.assertEqual(found.kind, LIBRARY)
+        self.assertIn("@angular/core", found.reason)
+
+    def test_every_artifact_has_to_be_unused_before_it_is_an_application(self):
+        found = self.verdict(self.fact("@budibase/server", dependents=0),
+                             self.fact("@budibase/backend-core", dependents=6))
+        self.assertEqual(found.kind, UNKNOWN)
+
+    def test_nothing_to_ask_about_decides_nothing(self):
+        self.assertEqual(self.verdict().kind, UNKNOWN)
+
+    def test_a_project_that_says_what_it_is_is_never_asked(self):
+        """It is the only evidence here that costs a request, and the
+        cheap evidence is better: a registry can only say how the code
+        travels, while a topic says what the author built."""
+        def explode():
+            raise AssertionError("the registry was asked about a settled question")
+
+        settled = (
+            partial(repo_kind.classify, "acme/thing",
+                    description="A self-hosted wiki"),
+            partial(repo_kind.classify, "acme/thing", topics=["sdk"]),
+            partial(repo_kind.classify, "acme/thing",
+                    packages=["org.jenkins-ci.plugins:git"]),
+            partial(repo_kind.classify, "acme/thing-sdk"),
+        )
+        for says_so in settled:
+            with self.subTest(says_so.keywords or says_so.args[0]):
+                self.assertNotEqual(says_so(registry=explode).kind, UNKNOWN)
+
+    def test_a_board_built_without_one_still_classifies(self):
+        """`registry=None` is the whole of what happens when deps.dev is
+        switched off, and it must not change any other answer."""
+        self.assertEqual(kind("acme/thing", description="A parser"), LIBRARY)
+        self.assertEqual(kind("acme/thing"), UNKNOWN)
 
 
 class TestTheFilter(unittest.TestCase):
