@@ -64,11 +64,35 @@ def configured_host(value: str) -> str:
 VERCEL_HOST_VARS = ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_BRANCH_URL", "VERCEL_URL")
 
 
+def on_vercel() -> bool:
+    """Whether this process is a Vercel function.
+
+    Vercel sets VERCEL=1 itself, on the function, so it is platform fact
+    rather than anything a request can say.
+    """
+    return os.environ.get("VERCEL") == "1"
+
+
+def tls_terminated_by_platform() -> bool:
+    """Whether the hosting platform guarantees the client crossed TLS.
+
+    Vercel serves a deployment over HTTPS only, and answers with
+    `Strict-Transport-Security: ... preload`, so a browser never reaches
+    one over plain HTTP. The function behind it still sees a plain `http`
+    scheme in its WSGI environ, which is how the session cookie came to be
+    issued without `Secure` unless the operator remembered to set
+    VULNSIGHT_SECURE_COOKIES. A cookie without that flag is sent in clear
+    on any http:// request to the same name, and the whole point of the
+    flag is that nobody has to remember it.
+    """
+    return on_vercel()
+
+
 def public_hosts_from_env() -> list[str]:
     """Host names the CSRF check accepts besides loopback and the server's
     literal IP: VULNSIGHT_PUBLIC_HOST, and on Vercel the deployment's own."""
     parts = os.environ.get("VULNSIGHT_PUBLIC_HOST", "").split(",")
-    if os.environ.get("VERCEL") == "1":
+    if on_vercel():
         parts += [os.environ.get(name, "") for name in VERCEL_HOST_VARS]
     hosts: list[str] = []
     for part in parts:
@@ -114,6 +138,33 @@ def assert_safe_debug(host: str, debug: bool) -> None:
     raise SystemExit(
         "Refusing --debug on a non-loopback bind. The Werkzeug debugger "
         "is remote code execution if the port is reachable."
+    )
+
+
+def warn_if_published_by_the_dev_server(host: str) -> str:
+    """The warning for `python app.py` listening past loopback, or "".
+
+    `--debug` there is refused outright, because the debugger is remote code
+    execution. Without it the server still starts and says nothing, and what
+    starts is Werkzeug's development server: one process by default, no
+    hardened request limits, and documented by its own authors as not for
+    production. The image does not use it (the Dockerfile runs gunicorn),
+    and docs/operations.md has a careful checklist for widening the bind
+    that never mentions it, so the one place this can be said to the person
+    doing it is here, at the moment they do it.
+
+    Returned rather than printed, so a caller chooses the stream and a test
+    can read it.
+    """
+    if is_loopback_bind(host):
+        return ""
+    return (
+        f"WARNING: serving on {host}, past loopback, with Werkzeug's "
+        f"development server. It is single-process and not hardened for "
+        f"traffic from anywhere. Run it behind gunicorn for anything but "
+        f"your own machine (the Docker image does: see docs/operations.md), "
+        f"and terminate TLS in front of it -- passwords and session cookies "
+        f"cross that connection."
     )
 
 
@@ -227,8 +278,19 @@ def client_key(remote_addr: str | None, forwarded_for: str | None) -> str:
     VULNSIGHT_TRUSTED_HOPS is how many proxies append before the request
     reaches this process; with the default of 1 the last entry is the address
     the single trusted proxy observed.
+
+    On Vercel the operator has no proxy to configure and no address to see:
+    every request arrives from the platform, so `remote_addr` is the same
+    string for every visitor and the whole deployment shares one bucket.
+    That is not a shared bucket in the ordinary sense, where a team behind
+    one office NAT shares a budget; it means ten wrong passwords from one
+    stranger answer 429 to everybody's sign-in for five minutes, which any
+    passer-by can do on purpose. So the platform's own header is read there
+    without the operator having to say so, on the same count-from-the-right
+    rule. Vercel documents that it overwrites `x-forwarded-for` and does not
+    forward an external one, "to prevent IP spoofing".
     """
-    if forwarded_for and env_flag("VULNSIGHT_TRUST_PROXY", False):
+    if forwarded_for and (env_flag("VULNSIGHT_TRUST_PROXY", False) or on_vercel()):
         chain = [part.strip() for part in forwarded_for.split(",") if part.strip()]
         hops = max(env_int("VULNSIGHT_TRUSTED_HOPS", 1), 1)
         if len(chain) >= hops:

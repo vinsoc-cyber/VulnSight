@@ -97,7 +97,20 @@ def _decrypt_keys(provider: str, fingerprints: list[str], blobs: list[bytes]) ->
     last_error: crypto.DecryptionError | None = None
     for fingerprint, blob in zip(fingerprints, blobs, strict=True):
         try:
-            tokens.append(crypto.decrypt(blob, context=context))
+            token = crypto.decrypt(blob, context=context)
+            if crypto.key_fingerprint(token) != fingerprint:
+                # The AEAD binds a ciphertext to its provider, which is one
+                # row's worth of binding short: two keys of the same
+                # provider share a context, so a blob moved between their
+                # rows decrypts cleanly and the row's `fingerprint` then
+                # names a different key than the one it hands back. That
+                # fingerprint is what cooldowns and `ai key remove` are
+                # keyed on, so the wrong key gets parked or deleted. The
+                # stored fingerprint is free to check, so it is checked.
+                raise crypto.DecryptionError(
+                    f"key {fingerprint} decrypts to a different key; the "
+                    f"row was moved or rewritten")
+            tokens.append(token)
         except crypto.DecryptionError as exc:
             unreadable.append(fingerprint)
             last_error = exc
@@ -107,10 +120,11 @@ def _decrypt_keys(provider: str, fingerprints: list[str], blobs: list[bytes]) ->
             f"{provider!r} decrypt ({', '.join(unreadable)}): {last_error}")
     for fingerprint in unreadable:
         logger.error(
-            "AI key %s of provider %r does not decrypt under the current %s "
-            "and is skipped (%s). Remove it with `python -m modules.admin ai "
-            "key remove %s %s`, or restore the secret it was stored with.",
-            fingerprint, provider, crypto.SECRET_KEY_ENV, last_error,
+            "AI key %s of provider %r cannot be used and is skipped (%s). "
+            "Either it was stored under a different %s, or the row was "
+            "altered. Remove it with `python -m modules.admin ai key remove "
+            "%s %s`, or restore the secret it was stored with.",
+            fingerprint, provider, last_error, crypto.SECRET_KEY_ENV,
             provider, fingerprint)
     return tokens
 

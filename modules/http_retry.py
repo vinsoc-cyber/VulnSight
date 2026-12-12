@@ -48,6 +48,36 @@ DEFAULT_BASE_DELAY = 1.5
 # however generous its Retry-After is. The caller is a browser or a cron job.
 MAX_BACKOFF = 60.0
 
+#: The largest body any of these APIs has a reason to send. The widest
+#: honest answer is an NVD page of 2,000 CVE records with their CPE match
+#: lists; GHSA pages are a hundred records, EPSS a scored list, deps.dev one
+#: object. 64 MiB is far past all of them, and it puts the ceiling on this
+#: process's memory somewhere other than in the upstream's gift: `read()`
+#: with no argument buffers whatever arrives, on each of eight worker
+#: threads. (OSV's bulk export is much larger and has its own streamed cap
+#: in osv_client; it does not come through here.)
+MAX_RESPONSE_BYTES = 64 << 20
+
+
+class ResponseTooLarge(OSError):
+    """An upstream answered with more than this process will hold.
+
+    An OSError, so the clients degrade it the way they degrade a connection
+    that died mid-body: the source drops out of the results with a warning,
+    which is what an unreadable answer is.
+    """
+
+
+def read_capped(response, *, limit: int = MAX_RESPONSE_BYTES,
+                what: str = "response") -> bytes:
+    """The body, or ResponseTooLarge. One byte past the limit is enough to
+    know, and reading only that much is what keeps the refusal cheap."""
+    data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ResponseTooLarge(
+            f"{what} is larger than {limit} bytes and was not read")
+    return data
+
 
 def parse_retry_after(value: str | None) -> float | None:
     """Seconds from a Retry-After header, in either of its two forms.

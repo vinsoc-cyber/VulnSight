@@ -131,7 +131,7 @@ def _get(url: str) -> dict | None:
     def _once() -> bytes:
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
-                return resp.read()
+                return http_retry.read_capped(resp, what="deps.dev response")
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return b""

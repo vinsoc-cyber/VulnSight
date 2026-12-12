@@ -860,6 +860,53 @@ class TestQuery(_OsvDbCase):
                 self.assertEqual(_ids(out), expected)
 
 
+class TestOneQueryCannotWalkTheWholeEcosystem(_OsvDbCase):
+    """published, affects and severity are applied in Python, after a row is
+    read and inflated, so a filter that matches nothing has no early exit:
+    the loop runs until the ecosystem is exhausted. npm is over 200,000
+    records, and `published=1970-01-01..1970-12-31` is one line of JSON that
+    guarantees the walk, on a worker pool of eight threads."""
+
+    def _records(self, count: int) -> list[dict]:
+        return [_osv(f"GO-2026-{n:04d}", f"2026-01-01T00:00:{n % 60:02d}Z",
+                     cwes=("CWE-79",)) for n in range(count)]
+
+    def test_a_filter_that_matches_nothing_stops_at_the_budget(self):
+        self.ingest(self._records(12))
+        budget = osv_client.ScanBudget(records=5)
+        found = osv_client.fetch_osv("go", ["79"], published="1970-01-01..1970-12-31",
+                                     budget=budget)
+        self.assertEqual(found, [])
+        self.assertTrue(budget.truncated, "the walk was not bounded")
+        self.assertEqual(budget.left, 0)
+
+    def test_a_query_that_fits_inside_the_budget_is_not_called_truncated(self):
+        self.ingest(self._records(4))
+        budget = osv_client.ScanBudget(records=50)
+        found = osv_client.fetch_osv("go", ["79"], budget=budget)
+        self.assertEqual(len(found), 4)
+        self.assertFalse(budget.truncated,
+                         "a complete answer must not be reported as cut short")
+
+    def test_the_budget_is_spent_on_records_read_not_records_returned(self):
+        """The whole point: the cost is reading and inflating a row, which
+        happens before the filters decide the row is not wanted."""
+        self.ingest(self._records(10))
+        budget = osv_client.ScanBudget(records=6)
+        osv_client.fetch_osv("go", ["79"], severity="critical", budget=budget)
+        self.assertEqual(budget.left, 0)
+        self.assertTrue(budget.truncated)
+
+    def test_a_caller_that_passes_no_budget_is_still_bounded(self):
+        """The walk is the cost. Whether anyone is listening for `truncated`
+        does not change what it does to the box."""
+        self.ingest(self._records(3))
+        with mock.patch.object(osv_client, "MAX_SCANNED_RECORDS", 2):
+            found = osv_client.fetch_osv("go", ["79"],
+                                         published="1970-01-01..1970-12-31")
+        self.assertEqual(found, [])
+
+
 class TestNativePath(_OsvDbCase):
     """fetch_osv_native returns what CWE filtering can never reach: records
     neither GHSA-sourced nor CWE-tagged, narrowed by bug-class keywords."""

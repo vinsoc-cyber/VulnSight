@@ -117,13 +117,14 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
          ("frontend/src/main.ts",
           "const HISTORY_KEY = historyKey(BOOT.HISTORY_SCOPE);",
           "const HISTORY_KEY = LEGACY_HISTORY_KEY;"),
+         # Only the history line comes out, not the whole block: the
+         # parked query is dropped in the same try, and deleting that too
+         # would leave its import unused and ESLint would refuse the revert
+         # before the suite ever ran.
          ("frontend/src/main.ts",
-          "try {\n"
           "  storage()?.removeItem(LEGACY_HISTORY_KEY);\n"
-          "} catch {\n"
-          "  // Storage disabled: nothing to drop.\n"
-          "}\n\n",
-          "")],
+          "  sessionStorage.removeItem(LEGACY_PENDING_QUERY_KEY);\n",
+          "  sessionStorage.removeItem(LEGACY_PENDING_QUERY_KEY);\n")],
         "test_ui_e2e",
     ),
 

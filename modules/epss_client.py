@@ -116,7 +116,7 @@ def _fetch_batch(cve_ids: list[str], timeout: int = 30) -> dict[str, dict]:
 
     def _once() -> bytes:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read()
+            return http_retry.read_capped(resp, what="EPSS response")
 
     try:
         # Retried like every other upstream. This client used to swallow

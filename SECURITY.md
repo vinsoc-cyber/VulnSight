@@ -95,7 +95,9 @@ bugs.
   anyone lock a colleague out, at the cost that users sharing an address share
   one failure budget.
 - A session is a 256-bit random cookie, `vulnsight_session`: `HttpOnly`,
-  `SameSite=Lax`, `Secure` on TLS. Only its SHA-256 is stored. It expires after
+  `SameSite=Lax`, `Secure` on TLS and on a platform that serves only HTTPS
+  (`VERCEL=1`), where the function itself sees a plain `http` scheme. Only
+  its SHA-256 is stored. It expires after
   `VULNSIGHT_SESSION_TTL` (7 days); signing out deletes it; changing a password
   or disabling an account deletes all of that user's sessions.
 - Each process caches a session or token lookup for 30 seconds, so a sign-out,
@@ -163,7 +165,16 @@ Follow these if you load real credentials:
   loopback: terminate TLS in front of the app (passwords and session cookies
   cross that connection), set `VULNSIGHT_PUBLIC_HOST` to the name browsers use,
   set `VULNSIGHT_TRUST_PROXY` only behind a proxy you control, and give every
-  account a strong password.
+  account a strong password. On Vercel the platform's own values are read
+  without being told: the cookie is `Secure`, HSTS is announced, and the
+  rate-limit bucket is per visitor rather than one for the whole deployment.
+- **Do not run `python app.py` past loopback.** That is Werkzeug's
+  development server: single process, not hardened for traffic from
+  anywhere. It now says so on startup when the bind is published; the image
+  runs gunicorn instead.
+- `.gh_token`, which `docker-compose.yml` tells you to create with
+  `gh auth token > .gh_token`, is git-ignored and kept out of both the
+  Docker build context and the Vercel function bundle.
 - Disable accounts that should no longer have access
   (`python -m modules.admin user disable EMAIL`) and revoke tokens no longer in
   use (`token revoke ID`); `token list` shows when each was last used.
@@ -200,6 +211,10 @@ Relevant knobs ([Configuration](docs/configuration.md) has them all):
   and logged without a traceback, so an anonymous request cannot fake an
   outage or page the operator; anything else is a `500` logged with its
   traceback.
+- `Strict-Transport-Security` whenever the connection carries it, on the
+  same condition as the cookie's `Secure` flag, so the two cannot disagree.
+  Never over plain http, where announcing it would pin loopback to https in
+  the operator's browser for every other project on that address.
 - CSP (`default-src 'self'`, `script-src 'self'` + per-response nonce,
   `style-src 'self'` with no inline styles, `form-action 'self'`),
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a restrictive
@@ -207,6 +222,19 @@ Relevant knobs ([Configuration](docs/configuration.md) has them all):
   from `static/` (the fonts are self-hosted for exactly this reason), so it
   loads nothing from another origin.
 - CSV export prefixes formula-like cells with `'`.
+- Credentials travel on headers no redirect carries (`add_unredirected_header`
+  for both the GitHub token and the NVD key), so a 30x from anything
+  answering for those hosts cannot collect them.
+- Every upstream response is read to a cap rather than with a bare `read()`,
+  so the ceiling on this process's memory is not the upstream's to choose.
+- One OSV query may read a bounded number of stored records. The date,
+  package and severity filters run in Python after a record is inflated, so
+  a filter that matches little walks a long way; past the budget the walk
+  stops and the answer says so rather than looking complete.
+- The AI cost cap counts calls *spent*, not calls planned. A retry is a paid
+  call, and the retryable failure is the one advisory text can provoke (a
+  model answering in prose returns no JSON), so counting plans let one
+  request issue several times the approved number.
 - The test suite ignores `DATABASE_URL` and runs against a throwaway database,
   so a test run cannot truncate the database `.env` points at.
 - In the image, the application source is not writable by the account the app

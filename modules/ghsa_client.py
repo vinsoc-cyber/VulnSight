@@ -43,6 +43,7 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -233,7 +234,7 @@ def _get_page(url: str) -> tuple[list | dict, str | None]:
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with _urlopen(request, REQUEST_TIMEOUT_SECONDS) as response:
-            raw = response.read()
+            raw = http_retry.read_capped(response, what="GitHub response")
             next_url = _next_link(response.headers)
     except urllib.error.HTTPError as e:
         raise _refusal(e, authenticated=bool(token)) from None
@@ -268,9 +269,19 @@ def fetch_repo_facts(repo: str) -> dict | None:
     parts = repo.split("/")
     if len(parts) != 3 or parts[0] != "github.com":
         return None
+    # Quoted, though modules/repos.py already admits only ASCII owner and
+    # name characters: this builds a URL from a value that began life in a
+    # publisher-supplied reference, and a second reader of that rule is
+    # cheaper than the 500 one unencodable character used to cost.
+    owner = urllib.parse.quote(parts[1], safe="")
+    name = urllib.parse.quote(parts[2], safe="")
     try:
-        body, _ = _get_page(f"https://{API_HOST}/repos/{parts[1]}/{parts[2]}")
-    except GhsaError as e:
+        body, _ = _get_page(f"https://{API_HOST}/repos/{owner}/{name}")
+    except (GhsaError, ValueError) as e:
+        # ValueError as well, because this is enrichment: a description is
+        # worth a request and never worth the board. Anything this lookup
+        # can raise over one repository name belongs in the log, not in the
+        # answer to a question about fifty others.
         logger.info("No repository facts for %s: %s", repo, e)
         return None
     if not isinstance(body, dict):

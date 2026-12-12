@@ -69,6 +69,29 @@ class TestReadingAForgeUrl(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertIsNone(repos.parse_repo_url(url))
 
+    def test_a_lookalike_owner_is_not_a_repository_either(self):
+        """A reference URL is whatever the publisher wrote, and `\\w` in a
+        `str` pattern matches Cyrillic. Admitting one bought two problems:
+        `aѕome/repo` ranked as a second row beside the real `asome/repo`,
+        and asking GitHub about it raised UnicodeEncodeError from
+        http.client, which is a ValueError, which nothing between here and
+        /api/v1/repos caught. The board 500ed and was never written, so the
+        next request walked GHSA and crashed again."""
+        for url in ("https://github.com/aѕome/repo",     # Cyrillic s
+                    "https://github.com/owner/repо",     # Cyrillic o
+                    "https://github.com/ｏwner/name",     # full-width o
+                    "https://github.com/owner/naßme"):   # German sharp s
+            with self.subTest(url=url):
+                self.assertIsNone(repos.parse_repo_url(url))
+
+    def test_the_punctuation_the_forges_do_allow_still_parses(self):
+        for url, expected in (
+            ("https://github.com/a_b.c/d-e.f", "github.com/a_b.c/d-e.f"),
+            ("https://github.com/Org-Name/Some_Repo.js", "github.com/org-name/some_repo.js"),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(repos.parse_repo_url(url), expected)
+
     def test_a_lookalike_host_is_not_the_forge(self):
         """`github.com.evil.test` ends in a different registrable domain."""
         for url in ("https://github.com.evil.test/owner/name",

@@ -25,7 +25,14 @@ services:
     image: postgres:18-alpine
     environment:
       POSTGRES_USER: vulnsight
-      POSTGRES_PASSWORD: vulnsight
+      # The default is a known word, and a known word is only contained by
+      # the fact that this service publishes no ports: it is reachable from
+      # the compose network and nowhere else. Anything else on that network
+      # can still read every account email and password hash, so set
+      # POSTGRES_PASSWORD in .env for any deployment that is not one
+      # person's laptop. Changing it after the volume exists does not
+      # change the role's password: drop the volume, or ALTER USER.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vulnsight}
       POSTGRES_DB: vulnsight
     volumes:
       - vulnsight-pg:/var/lib/postgresql
@@ -49,7 +56,7 @@ services:
     environment:
       HOST: "0.0.0.0"
       PORT: "5000"
-      DATABASE_URL: ${DATABASE_URL:-postgresql://vulnsight:vulnsight@db:5432/vulnsight}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://vulnsight:${POSTGRES_PASSWORD:-vulnsight}@db:5432/vulnsight}
       GH_TOKEN: ${GH_TOKEN:-}
       # Preferred over GH_TOKEN above: a value in `environment` is visible
       # in `docker inspect`, /proc/1/environ and `docker compose config`,

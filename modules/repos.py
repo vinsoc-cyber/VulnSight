@@ -42,10 +42,18 @@ NOT_AN_OWNER = frozenset({
 
 #: What a repository page can be followed by: a path we discard, a query, a
 #: fragment, or nothing. `/tree/main`, `/commit/abc`, `/security/advisories`.
+#
+# Owner and name are ASCII on purpose. `\w` in a `str` pattern is
+# Unicode-aware, and no forge here accepts a non-ASCII account or project
+# name, so matching one only admitted trouble from a publisher-supplied
+# reference URL: `github.com/aѕome/repo` with a Cyrillic `s` ranked as a
+# second repository beside the real one, and the GitHub lookup for it raised
+# UnicodeEncodeError out of http.client -- a ValueError, which no caller up
+# to the board was catching.
 _REPO_URL = re.compile(
     r"^(?:https?://)?(?P<host>[A-Za-z0-9.-]+)/"
-    r"(?P<owner>[A-Za-z0-9][\w.-]*)/"
-    r"(?P<name>[A-Za-z0-9][\w.-]*?)(?:\.git)?"
+    r"(?P<owner>[A-Za-z0-9][A-Za-z0-9._-]*)/"
+    r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*?)(?:\.git)?"
     r"(?:[/?#].*)?$"
 )
 

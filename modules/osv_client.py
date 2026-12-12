@@ -92,6 +92,21 @@ _DICT_BYTES = 32 * 1024
 _DICT_SAMPLES = 400
 # Rows decoded per database round trip while filtering.
 _PAGE_SIZE = 500
+#: How many stored records one query may decompress before it gives up.
+#:
+#: published, affects and severity are applied in Python, not in SQL, so a
+#: query whose filters match nothing does not stop early: it walks the whole
+#: ecosystem index, inflating every payload, while holding one of the eight
+#: worker threads. npm alone is over 200,000 records, and
+#: `{"published": "1970-01-01..1970-12-31"}` is a one-line request that
+#: guarantees the walk, because the index is read newest first.
+#:
+#: 20,000 is far above any honest search -- a page is 500 records and a real
+#: query is satisfied within a few of them -- and it turns an unbounded walk
+#: into a bounded one. Running out is reported rather than hidden: the
+#: answer is short, and a short answer presented as a complete one is the
+#: failure this codebase keeps refusing elsewhere.
+MAX_SCANNED_RECORDS = 20_000
 # How long a process trusts its last look at osv_ingests before asking again.
 _STATE_TTL = 60.0
 
@@ -793,8 +808,30 @@ def _dictionary(conn: db.Connection, ecosystem: str, digest: str) -> bytes | Non
     return zdict
 
 
+class ScanBudget:
+    """How many records one query may read, and whether it ran out.
+
+    Held by the caller, like deps_dev.Budget, so two searches in one process
+    do not share one and a test does not have to reset anything. `truncated`
+    is what the caller reports: the results are correct as far as they go,
+    and the only dishonest thing available is to say nothing.
+    """
+
+    def __init__(self, records: int = MAX_SCANNED_RECORDS) -> None:
+        self.left = max(1, int(records))
+        self.truncated = False
+
+    def spend(self) -> bool:
+        """Count one record read. False once there is nothing left to spend."""
+        if self.left <= 0:
+            self.truncated = True
+            return False
+        self.left -= 1
+        return True
+
+
 def _query(ecosystem: str, where: LiteralString, params: tuple, *, published, affects,
-           severity, max_results: int) -> list[dict]:
+           severity, max_results: int, budget: ScanBudget | None = None) -> list[dict]:
     """Records matching *where*, newest first, through the common filters.
 
     The common filters (published / affects / severity) stay in Python --
@@ -812,6 +849,10 @@ def _query(ecosystem: str, where: LiteralString, params: tuple, *, published, af
     out: list[dict] = []
     if max_results <= 0:
         return out
+    # Every path is bounded, including a caller that did not ask to be: the
+    # walk is the cost, and whether anyone is listening for `truncated` does
+    # not change what it does to the box.
+    budget = budget if budget is not None else ScanBudget()
     with db.autocommit() as conn:
         cursor_key: tuple[str, str] | None = None
         retried = False
@@ -846,6 +887,8 @@ def _query(ecosystem: str, where: LiteralString, params: tuple, *, published, af
             for row in rows:
                 if row["osv_id"] in seen:
                     continue
+                if not budget.spend():
+                    return out
                 seen.add(row["osv_id"])
                 record = _decompress(row["payload"], zdict)
                 if matches_common_filters(
@@ -863,7 +906,8 @@ def _query(ecosystem: str, where: LiteralString, params: tuple, *, published, af
 def fetch_osv(ecosystem: str, cwes: list[str], affects: str | None = None,
               severity: str | None = None, max_results: int = 200,
               force_refresh: bool = False,
-              published: str | None = None) -> list[dict]:
+              published: str | None = None,
+              budget: ScanBudget | None = None) -> list[dict]:
     """The ecosystem's OSV records carrying any of *cwes* (+ optional filters).
 
     Records with none of the target CWEs are dropped. Sorted newest-first.
@@ -881,7 +925,7 @@ def fetch_osv(ecosystem: str, cwes: list[str], affects: str | None = None,
         return []
     return _query(ecosystem, "cardinality(cwes) > 0 AND cwes && %s::text[]", (want,),
                   published=published, affects=affects, severity=severity,
-                  max_results=max_results)
+                  max_results=max_results, budget=budget)
 
 
 def fetch_osv_native(
@@ -892,6 +936,7 @@ def fetch_osv_native(
     affects: str | None = None,
     severity: str | None = None,
     published: str | None = None,
+    budget: ScanBudget | None = None,
 ) -> list[dict]:
     """Return source-native OSV records (GO-/RUSTSEC-/PYSEC-…) that CWE filtering
     can never reach, narrowed by bug-class keywords so the AI has a sane pool.
@@ -915,7 +960,7 @@ def fetch_osv_native(
     else:
         where, params = "native", ()
     rows = _query(ecosystem, where, params, published=published, affects=affects,
-                  severity=severity, max_results=max_results)
+                  severity=severity, max_results=max_results, budget=budget)
     return [dict(r, native=True) for r in rows]
 
 

@@ -762,6 +762,17 @@ def _group_matches_filters(
     )
 
 
+def _osv_truncated(source: str) -> str:
+    """Said out loud, because the alternative is a short answer that looks
+    complete. The stored index is read newest first and the date, package
+    and severity filters are applied after reading, so a filter that matches
+    little walks a long way; past the budget the walk stops where it is."""
+    return (f"{source}: stopped after reading "
+            f"{osv_client.MAX_SCANNED_RECORDS:,} stored records, so older "
+            f"matches may be missing. Narrow the date window, the package "
+            f"or the ecosystem.")
+
+
 def run_search(q: SearchQuery) -> SearchOutcome:
     """Fetch from each requested source, then merge, sort, cache and enrich."""
     warnings: list[str] = []
@@ -839,13 +850,16 @@ def run_search(q: SearchQuery) -> SearchOutcome:
         else:
             attempted_sources.append("osv")
             refresh, osv_refresh_pending = osv_refresh_pending, False
+            budget = osv_client.ScanBudget()
             try:
                 o = osv_client.fetch_osv(q.ecosystem, q.cwes, affects=q.affects,
                                          severity=q.severity, max_results=q.max_results,
                                          force_refresh=refresh,
-                                         published=q.published)
+                                         published=q.published, budget=budget)
                 collected += o
                 per_source["osv"] = len(o)
+                if budget.truncated:
+                    warnings.append(_osv_truncated("OSV"))
             except osv_client.OsvError as e:
                 logger.warning("OSV fetch failed: %s", e)
                 failed_sources.append("osv")
@@ -907,15 +921,19 @@ def run_search(q: SearchQuery) -> SearchOutcome:
         else:
             attempted_sources.append("osv-native")
             refresh, osv_refresh_pending = osv_refresh_pending, False
+            native_budget = osv_client.ScanBudget()
             try:
                 on = osv_client.fetch_osv_native(q.ecosystem, q.categories,
                                                  max_results=q.max_results,
                                                  force_refresh=refresh,
                                                  affects=q.affects,
                                                  severity=q.severity,
-                                                 published=q.published)
+                                                 published=q.published,
+                                                 budget=native_budget)
                 collected += on
                 per_source["osv-native"] = len(on)
+                if native_budget.truncated:
+                    warnings.append(_osv_truncated("OSV native"))
                 if on:
                     warnings.append(
                         f"{len(on)} OSV native records have no CWE. Click "

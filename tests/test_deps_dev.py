@@ -27,8 +27,11 @@ class _Response:
     def __init__(self, payload):
         self._body = json.dumps(payload).encode()
 
-    def read(self):
-        return self._body
+    def read(self, amount: int | None = None):
+        """Takes a size, like http.client.HTTPResponse: the clients read a
+        bounded number of bytes so an upstream cannot choose this process's
+        memory, and a double that refuses the argument hides that."""
+        return self._body if amount is None else self._body[:amount]
 
     def __enter__(self):
         return self

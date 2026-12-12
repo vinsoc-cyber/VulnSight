@@ -297,6 +297,50 @@ class TestClientsShareThePolicy(unittest.TestCase):
                             f"modules.{name} does not use the shared retry policy")
 
 
+class TestAnUpstreamDoesNotChooseOurMemory(unittest.TestCase):
+    """`read()` with no argument buffers whatever arrives, on each of eight
+    worker threads. The ceiling on this process has to be ours."""
+
+    class _Body:
+        def __init__(self, data: bytes):
+            self._data = data
+            self.asked_for: int | None = None
+
+        def read(self, amount: int | None = None) -> bytes:
+            self.asked_for = amount
+            return self._data if amount is None else self._data[:amount]
+
+    def test_a_body_within_the_limit_is_returned_whole(self):
+        body = self._Body(b"x" * 100)
+        self.assertEqual(http_retry.read_capped(body, limit=1000), b"x" * 100)
+
+    def test_a_body_past_the_limit_is_refused_rather_than_held(self):
+        body = self._Body(b"x" * 5000)
+        with self.assertRaises(http_retry.ResponseTooLarge):
+            http_retry.read_capped(body, limit=1000, what="NVD response")
+        self.assertEqual(body.asked_for, 1001,
+                         "the whole body was pulled in before being refused")
+
+    def test_the_refusal_degrades_a_source_rather_than_crashing_a_request(self):
+        """An OSError, so it lands in the same except clause as a connection
+        that died mid-body: the source drops out with a warning."""
+        self.assertTrue(issubclass(http_retry.ResponseTooLarge, OSError))
+
+    def test_every_client_reads_through_the_cap(self):
+        """Read from the module's own file, not a path relative to the
+        working directory, so the test means the same thing wherever it is
+        run from."""
+        import importlib
+        for name in ("ghsa_client", "nvd_client", "epss_client", "deps_dev"):
+            with self.subTest(module=name):
+                module_file = importlib.import_module(f"modules.{name}").__file__
+                self.assertIsNotNone(module_file, f"{name} has no source file")
+                assert module_file is not None
+                source = pathlib.Path(module_file).read_text(encoding="utf-8")
+                self.assertIn("read_capped(", source,
+                              f"{name} reads a response body with no bound")
+
+
 class TestNvdRetries(unittest.TestCase):
     def test_a_transient_nvd_failure_is_retried(self):
         from modules import nvd_client

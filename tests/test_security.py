@@ -232,6 +232,28 @@ class TestClientKey(unittest.TestCase):
     def test_missing_remote_addr_still_yields_a_key(self):
         self.assertEqual(security.client_key(None, None), "unknown")
 
+    def test_on_vercel_the_platform_header_is_read_without_being_told(self):
+        """There is no proxy for the operator to configure there and no
+        peer address to see: every request arrives from the platform, so
+        `remote_addr` is one string for every visitor and the deployment
+        shares a single bucket. Ten wrong passwords from a passer-by then
+        answer 429 to everyone's sign-in for five minutes."""
+        env = {"VERCEL": "1", "VULNSIGHT_TRUST_PROXY": ""}
+        with mock.patch.dict(os.environ, env, clear=False):
+            self.assertEqual(
+                security.client_key("127.0.0.1", "198.51.100.7"), "198.51.100.7")
+            # Same count-from-the-right rule, so a client that prepends its
+            # own entry does not get a bucket of its own.
+            keys = {security.client_key("127.0.0.1", f"10.0.0.{n}, 198.51.100.7")
+                    for n in range(20)}
+            self.assertEqual(keys, {"198.51.100.7"})
+
+    def test_off_vercel_nothing_changes(self):
+        env = {"VERCEL": "", "VULNSIGHT_TRUST_PROXY": ""}
+        with mock.patch.dict(os.environ, env, clear=False):
+            self.assertEqual(
+                security.client_key("10.0.0.1", "198.51.100.7"), "10.0.0.1")
+
 
 class TestDebugGuard(unittest.TestCase):
     def test_debug_refused_off_loopback(self):
@@ -249,6 +271,26 @@ class TestDebugGuard(unittest.TestCase):
         for host in ("0.0.0.0", "::", "", "192.168.1.9", "localhost.evil.com"):
             with self.subTest(host=host):
                 self.assertFalse(security.is_loopback_bind(host))
+
+
+class TestPublishingWithTheDevServerIsSaidOutLoud(unittest.TestCase):
+    """`--debug` past loopback is refused, because the debugger is remote
+    code execution. Without it the same command publishes Werkzeug's
+    development server and says nothing at all, which is the configuration
+    its own authors document as not for production."""
+
+    def test_a_published_bind_is_warned_about(self):
+        for host in ("0.0.0.0", "::", "192.168.1.9", "10.0.0.5"):
+            with self.subTest(host=host):
+                warning = security.warn_if_published_by_the_dev_server(host)
+                self.assertIn(host, warning)
+                self.assertIn("gunicorn", warning)
+
+    def test_loopback_is_left_alone(self):
+        for host in ("127.0.0.1", "localhost", "::1", "[::1]"):
+            with self.subTest(host=host):
+                self.assertEqual(
+                    security.warn_if_published_by_the_dev_server(host), "")
 
 
 class TestRateLimiter(unittest.TestCase):

@@ -6,8 +6,11 @@ Two different problems, two different tools:
   AES-256-GCM under ``VULNSIGHT_SECRET_KEY``. The key lives in the
   environment, never in the database, so a leaked dump or backup is not a
   leaked key. GCM authenticates as well as encrypts, and every ciphertext is
-  bound to what it belongs to (``context``), so a blob copied onto another
-  row fails to decrypt instead of silently becoming that row's key.
+  bound to its ``context`` -- for an AI key, the provider -- so a blob
+  copied onto another provider's row fails to decrypt instead of silently
+  becoming that provider's key. Two keys of one provider share a context,
+  so the context alone does not tell those apart; ``ai_store`` checks the
+  row's stored fingerprint against the key it decrypts to, which does.
 * **Passwords the app must only verify** are hashed with scrypt, which is
   memory-hard: each guess costs an attacker 128 MiB and a measurable fraction
   of a second, which is the point. Nothing can turn a stored hash back into

@@ -20,3 +20,27 @@ psycopg-pool==3.3.4
 # AES-256-GCM for the AI provider keys stored in the database
 # (modules/crypto.py). The standard library has no authenticated cipher.
 cryptography==51.0.1
+
+# --- Transitive, pinned for the same two reasons -------------------------
+#
+# Pinning only the five above left these resolved at build time, so two
+# builds from one commit still installed different wheels -- and, worse,
+# the `pip install` layer is keyed on this file, so a Werkzeug or Jinja2
+# security release changed nothing here and `docker compose up --build`
+# reused the cached layer and shipped the old one. Werkzeug parses every
+# request and Jinja2 renders every page: they are the two on the attack
+# surface, and they were the two the pinning comment above thought it had
+# covered.
+#
+# Regenerate after raising anything above:
+#   python -m venv /tmp/pins && /tmp/pins/bin/pip install -r requirements.txt
+#   /tmp/pins/bin/pip freeze
+blinker==1.9.0
+cffi==2.1.1
+itsdangerous==2.2.0
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+psycopg-binary==3.3.10
+pycparser==3.12
+typing_extensions==4.16.0
+Werkzeug==3.1.9

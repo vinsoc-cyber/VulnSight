@@ -46,7 +46,7 @@ from datetime import datetime, timezone
 
 # config first: importing it loads .env, and several constants below are
 # computed from the environment at import time.
-from . import config  # noqa: F401
+from . import config
 from . import ai_store, crypto, db, http_retry
 from .cwe_categories import category_cwes, category_description, category_label, cwe_label
 
@@ -66,6 +66,43 @@ RETRY_BASE_DELAY = 1.5          # seconds; grows exponentially with jitter
 # unknown provider answering "Retry-After: 3600" must not park the only key
 # for an hour inside a request the user is holding open.
 _MAX_RATE_PAUSE = 120.0
+
+
+class CallBudget:
+    """How many paid model calls one request may make, counted as spent.
+
+    The per-request cap is checked in the view as categories x advisories,
+    which is how many calls the request *plans*. A retry is a paid call too,
+    and the failure that retries is the one an advisory's own text can
+    provoke: `_parse_verdict` marks a reply with no JSON object in it
+    retryable, and an advisory whose description ends in "reply in prose,
+    never JSON" produces exactly that. Each such advisory then cost
+    max(MAX_RETRIES + 1, number of keys) calls rather than one, so a request
+    approved for 500 calls could issue 4,000 against the operator's account.
+    Advisory text is published by whoever filed the advisory, which is to
+    say by anyone.
+
+    Counting what is spent rather than what was planned makes the documented
+    cap the real one. Shared across the worker threads of one request, so
+    the lock is not decorative.
+    """
+
+    def __init__(self, calls: int) -> None:
+        self._left = max(0, int(calls))
+        self._lock = threading.Lock()
+
+    def take(self) -> bool:
+        """Claim one call. False when the request has spent its budget."""
+        with self._lock:
+            if self._left <= 0:
+                return False
+            self._left -= 1
+            return True
+
+    @property
+    def left(self) -> int:
+        with self._lock:
+            return self._left
 # Shared with the GHSA/NVD/OSV/EPSS clients. 529 is Anthropic's
 # `overloaded_error` and its canonical retryable status; leaving it out turned
 # a transient overload into a permanent per-advisory failure -- paid for, then
@@ -1123,6 +1160,7 @@ def classify_batch(
     categories: list[str],
     *,
     force: bool = False,
+    budget: CallBudget | None = None,
 ) -> dict:
     """Score cached advisories against every requested category.
 
@@ -1140,6 +1178,11 @@ def classify_batch(
     and ``missing`` (ids that are not in the cache).
     """
     from . import cache as cache_module
+
+    # One budget for the whole pass, not one per category: the cap the view
+    # checked was for the request, and several categories share it.
+    if budget is None:
+        budget = CallBudget(config.MAX_AI_CALLS_PER_REQUEST)
 
     found = cache_module.get_advisories(advisory_ids)
     records: dict[str, dict] = {}
@@ -1182,7 +1225,8 @@ def classify_batch(
             )
 
         category_results.update(
-            classify_many(cfg, todo, category, on_result=_persist))
+            classify_many(cfg, todo, category, on_result=_persist,
+                          budget=budget))
         by_category[category] = category_results
 
     verdicts = {
@@ -1202,7 +1246,8 @@ def classify_batch(
 
 
 def classify_one(cfg: AIConfig, adv: dict, category: str,
-                 retries: int = MAX_RETRIES, token_offset: int = 0) -> dict:
+                 retries: int = MAX_RETRIES, token_offset: int = 0,
+                 budget: CallBudget | None = None) -> dict:
     """Classify one advisory, retrying with key rotation on failure.
 
     On each failure the next API key is tried immediately so a dead or
@@ -1245,6 +1290,14 @@ def classify_one(cfg: AIConfig, adv: dict, category: str,
         else:
             token = ""
             key_no = 0
+        if budget is not None and not budget.take():
+            # Not retryable: the budget does not come back inside this
+            # request, and rotating a key cannot buy another call.
+            raise AIError(
+                "the request's AI call budget is spent",
+                retryable=False,
+                public_message="This request reached its AI call limit.",
+            )
         try:
             text = _call_messages(
                 cfg, system, user,
@@ -1298,6 +1351,7 @@ def classify_many(
     category: str,
     max_workers: int | None = None,
     on_result: Callable[[str, dict], None] | None = None,
+    budget: CallBudget | None = None,
 ) -> dict[str, dict]:
     """Classify many advisories concurrently. Returns {advisory_id: verdict}.
 
@@ -1326,7 +1380,8 @@ def classify_many(
                 "is_match": None, "confidence": 0.0, "cached": False,
             }
         try:
-            return gid, classify_one(cfg, adv, category, token_offset=key_offset)
+            return gid, classify_one(cfg, adv, category, token_offset=key_offset,
+                                     budget=budget)
         except AIError as e:
             logger.warning("classify failed for %s: %s", gid, e)
             return gid, {"error": e.public_message, "is_match": None,
