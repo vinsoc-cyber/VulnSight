@@ -36,8 +36,11 @@ class _Response:
         self._body = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.headers = _headers(*headers)
 
-    def read(self):
-        return self._body
+    def read(self, amount: int | None = None):
+        """Takes a size, like http.client.HTTPResponse: the clients read a
+        bounded number of bytes so an upstream cannot choose this process's
+        memory, and a double that refuses the argument hides that."""
+        return self._body if amount is None else self._body[:amount]
 
     def __enter__(self):
         return self
@@ -283,6 +286,41 @@ class TestRetries(GhsaTestCase):
         a request the shipped gunicorn allows 180s and Vercel 300s."""
         self.assertLessEqual(ghsa.FETCH_DEADLINE_SECONDS, 180)
         self.assertGreater(ghsa.FETCH_DEADLINE_SECONDS, 0)
+
+
+class TestOneRepositoryNameCannotSinkABoard(GhsaTestCase):
+    """Repository facts are enrichment: a description is worth a request and
+    never worth the board. The lookup builds a URL from a value that began
+    life in a publisher-supplied reference URL, and anything it raises over
+    one name among fifty has to stay in the log."""
+
+    def test_a_lookup_that_raises_a_value_error_costs_one_description(self):
+        # What a non-ASCII name used to do: http.client encodes the path as
+        # ASCII, and UnicodeEncodeError is a ValueError, which neither
+        # _get_page nor repo_board nor the view was catching, so the board
+        # 500ed and was never written -- and the next request walked GHSA
+        # and crashed again.
+        with mock.patch.object(ghsa, "_get_page",
+                               side_effect=UnicodeEncodeError(
+                                   "ascii", "x", 0, 1, "ordinal not in range")):
+            self.assertIsNone(ghsa.fetch_repo_facts("github.com/owner/name"))
+
+    def test_a_refusal_from_github_is_still_just_a_missing_description(self):
+        with mock.patch.object(ghsa, "_get_page",
+                               side_effect=ghsa.GhsaError("404")):
+            self.assertIsNone(ghsa.fetch_repo_facts("github.com/owner/name"))
+
+    def test_the_name_is_percent_encoded_into_the_path(self):
+        seen = []
+
+        def capture(url, **_kw):
+            seen.append(url)
+            return {}, None
+
+        with mock.patch.object(ghsa, "_get_page", capture):
+            ghsa.fetch_repo_facts("github.com/own er/na#me")
+        self.assertEqual(len(seen), 1)
+        self.assertIn("/repos/own%20er/na%23me", seen[0])
 
 
 class TestSearchParams(unittest.TestCase):

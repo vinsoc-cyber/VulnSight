@@ -4,7 +4,7 @@
   "functions": {
     "wsgi.py": {
       "maxDuration": 300,
-      "excludeFiles": "{tests/**,docs/**,tools/**,frontend/**,node_modules/**,shots/**,osv_cache/**,**/__pycache__/**}"
+      "excludeFiles": "{tests/**,docs/**,tools/**,frontend/**,node_modules/**,shots/**,osv_cache/**,**/__pycache__/**,.env,.env.*,.gh_token,advisories.db*}"
     }
   }
 }

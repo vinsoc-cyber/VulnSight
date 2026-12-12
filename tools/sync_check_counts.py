@@ -53,6 +53,7 @@ TITLES = {
     "storage": "PostgreSQL, mandatory sign-in and encrypted AI keys",
     "qa": "What QA found: outages, races, refused input, keys",
     "register": "The rebuilt interface: spends that ask, lookups, the detail sheet",
+    "audit": "The security audit: secrets that travel, input that steers, budgets that bound",
 }
 
 # A group with no title would be headed by its bare dict key. Caught here

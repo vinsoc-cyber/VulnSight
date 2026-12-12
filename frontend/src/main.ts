@@ -22,7 +22,8 @@ import { setupTokens } from './access.ts';
 import { boardHtml, countNote } from './board.ts';
 import type { Board } from './board.ts';
 import {
-  $, $$, $maybe, ApiError, PENDING_QUERY_KEY, apiPost, download, isTyping, redirectToSignIn,
+  $, $$, $maybe, ApiError, LEGACY_PENDING_QUERY_KEY, apiPost, download, isTyping,
+  pendingQueryKey, redirectToSignIn,
   storage, toast, trapTab,
 } from './dom.ts';
 
@@ -31,6 +32,7 @@ const CLASSES = BOOT.CLASSES;
 const CLASS_KEYS = new Set(CLASSES.map((c) => c.key));
 const catalog = new Catalog(CLASSES);
 const HISTORY_KEY = historyKey(BOOT.HISTORY_SCOPE);
+const PENDING_QUERY_KEY = pendingQueryKey(BOOT.HISTORY_SCOPE);
 const ORIGIN = window.location.origin;
 
 interface SearchMeta {
@@ -60,6 +62,7 @@ let filtersReturnFocus: HTMLElement | null = null;
 
 try {
   storage()?.removeItem(LEGACY_HISTORY_KEY);
+  sessionStorage.removeItem(LEGACY_PENDING_QUERY_KEY);
 } catch {
   // Storage disabled: nothing to drop.
 }
@@ -673,7 +676,7 @@ function moveSelection(delta: number): void {
 // --- Search ---------------------------------------------------------------------------
 
 function sessionEnded(): void {
-  redirectToSignIn(formState());
+  redirectToSignIn(BOOT.HISTORY_SCOPE, formState());
 }
 
 async function search(overrides: Partial<SearchState> = {}): Promise<boolean> {

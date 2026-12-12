@@ -766,11 +766,14 @@
     region.appendChild(t);
     setTimeout(() => t.remove(), kind === "error" ? 8e3 : 5e3);
   }
-  var PENDING_QUERY_KEY = "vulnsight_pending_query";
-  function redirectToSignIn(pendingQuery) {
+  var LEGACY_PENDING_QUERY_KEY = "vulnsight_pending_query";
+  function pendingQueryKey(scope) {
+    return `${LEGACY_PENDING_QUERY_KEY}:${scope}`;
+  }
+  function redirectToSignIn(scope, pendingQuery) {
     if (pendingQuery !== void 0) {
       try {
-        sessionStorage.setItem(PENDING_QUERY_KEY, JSON.stringify(pendingQuery));
+        sessionStorage.setItem(pendingQueryKey(scope), JSON.stringify(pendingQuery));
       } catch {
       }
     }
@@ -1096,6 +1099,7 @@
   var CLASS_KEYS = new Set(CLASSES.map((c) => c.key));
   var catalog = new Catalog(CLASSES);
   var HISTORY_KEY = historyKey(BOOT.HISTORY_SCOPE);
+  var PENDING_QUERY_KEY = pendingQueryKey(BOOT.HISTORY_SCOPE);
   var ORIGIN = window.location.origin;
   var items = [];
   var verdicts = {};
@@ -1108,6 +1112,7 @@
   var filtersReturnFocus = null;
   try {
     storage()?.removeItem(LEGACY_HISTORY_KEY);
+    sessionStorage.removeItem(LEGACY_PENDING_QUERY_KEY);
   } catch {
   }
   var input = (id) => $(`#${id}`);
@@ -1613,7 +1618,7 @@
     if (next) selectRow(next.advisory_id, { focus: true });
   }
   function sessionEnded() {
-    redirectToSignIn(formState());
+    redirectToSignIn(BOOT.HISTORY_SCOPE, formState());
   }
   async function search(overrides = {}) {
     const state = { ...formState(), ...overrides };

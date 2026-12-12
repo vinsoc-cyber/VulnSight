@@ -770,6 +770,26 @@ class TestFlaskApp(_AppCase):
         self.assertIn("AI provider returned HTTP 403", data["verdicts"][SAMPLE["ghsa_id"]]["error"])
         self.assertNotIn("ghp_LEAKED", body)
 
+    def test_hsts_exactly_when_the_connection_carries_it(self):
+        """A plain-http deployment that announced HSTS would pin 127.0.0.1
+        to https in the operator's browser for every other project on that
+        address; a TLS deployment that does not announce it leaves the first
+        request of each visit strippable. The condition is the one the
+        cookie's Secure flag uses, so the two cannot disagree."""
+        client = self._make(signed_in=False)
+        for label, env, request, announced in (
+            ("plain http", {}, {}, False),
+            ("https", {}, {"base_url": "https://localhost"}, True),
+            ("forced by the operator", {"VULNSIGHT_SECURE_COOKIES": "1"}, {}, True),
+            ("on Vercel", {"VERCEL": "1"}, {}, True),
+        ):
+            with self.subTest(label), mock.patch.dict(os.environ, env):
+                r = client.get("/login", **request)
+                header = r.headers.get("Strict-Transport-Security")
+                self.assertEqual(header is not None, announced, header)
+                if announced:
+                    self.assertIn("max-age=31536000", header or "")
+
     def test_index_csp_nonce_matches_header(self):
         with mock.patch("modules.ghsa_client.has_token", return_value=False):
             r = self.client.get("/")
@@ -1555,6 +1575,10 @@ class TestSessionCookie(_AppCase):
             ("X-Forwarded-Proto from anyone", {}, forwarded, False),
             ("X-Forwarded-Proto behind a trusted proxy",
              {"VULNSIGHT_TRUST_PROXY": "1"}, forwarded, True),
+            # The function sees a plain http scheme there, and the platform
+            # serves nothing but HTTPS, so the flag cannot wait on anyone
+            # remembering to set it.
+            ("on Vercel, which serves HTTPS only", {"VERCEL": "1"}, {}, True),
         ):
             with self.subTest(label), mock.patch.dict(os.environ, env):
                 r = client.post("/login", data={"email": EMAIL, "password": PASSWORD},

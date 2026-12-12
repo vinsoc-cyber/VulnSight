@@ -42,14 +42,25 @@ export function toast(message: string, kind: '' | 'ok' | 'error' = ''): void {
   setTimeout(() => t.remove(), kind === 'error' ? 8000 : 5000);
 }
 
-export const PENDING_QUERY_KEY = 'vulnsight_pending_query';
+/** The pre-scoping key. It has no owner to hand its query to, so it is
+ * dropped rather than restored for whoever signs in next. */
+export const LEGACY_PENDING_QUERY_KEY = 'vulnsight_pending_query';
+
+/** Namespaced per account, like recent searches are. Signing out and in as
+ * someone else, on a shared machine, otherwise handed the next person the
+ * query the last one was running -- the bug class and the package they were
+ * looking at -- and a toast calling it theirs. */
+export function pendingQueryKey(scope: string): string {
+  return `${LEGACY_PENDING_QUERY_KEY}:${scope}`;
+}
 
 /** The session ended under the page: go through sign-in and come back. The
- * query on screen is parked in sessionStorage so the page can restore it. */
-export function redirectToSignIn(pendingQuery?: unknown): void {
+ * query on screen is parked in sessionStorage, under *scope*, so the page
+ * restores it only for the account that parked it. */
+export function redirectToSignIn(scope: string, pendingQuery?: unknown): void {
   if (pendingQuery !== undefined) {
     try {
-      sessionStorage.setItem(PENDING_QUERY_KEY, JSON.stringify(pendingQuery));
+      sessionStorage.setItem(pendingQueryKey(scope), JSON.stringify(pendingQuery));
     } catch {
       // Storage disabled: the query is lost, the sign-in still works.
     }

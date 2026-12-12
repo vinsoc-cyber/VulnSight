@@ -29,6 +29,7 @@ import psycopg
 from modules import ai_classifier
 from modules import ai_store
 from modules import cache
+from modules import config
 from modules import crypto
 from modules import db
 from modules import ghsa_client as ghsa
@@ -623,6 +624,39 @@ class TestClassifyBatchIsCallableWithoutFlask(PgTestCase, unittest.TestCase):
                 self.cfg, ["GHSA-aaaa", "GHSA-nope"], ["bac"])
         self.assertEqual(out["missing"], ["GHSA-nope"])
         self.assertEqual(set(out["verdicts"]), {"GHSA-aaaa"})
+
+    def test_one_budget_covers_the_whole_pass_not_each_category(self):
+        """Three categories over two advisories is one request against one
+        cap. A budget made per category would hand the cap back three
+        times, which is the amplification the cap exists to stop."""
+        spent = {"n": 0}
+
+        def model(*_a, **_kw):
+            spent["n"] += 1
+            return '{"is_match": true, "confidence": 0.9}'
+
+        budget = ai_classifier.CallBudget(4)
+        with mock.patch.object(ai_classifier, "_call_messages", model):
+            out = ai_classifier.classify_batch(
+                self.cfg, self.IDS, self.CATEGORIES, budget=budget)
+        self.assertEqual(spent["n"], 4,
+                         f"the pass spent {spent['n']} calls against a budget of 4")
+        self.assertEqual(budget.left, 0)
+        refused = [v for category in self.CATEGORIES
+                   for v in out["by_category"][category].values() if "error" in v]
+        self.assertTrue(refused, "nothing recorded that the budget ran out")
+
+    def test_a_pass_with_no_budget_given_still_has_one(self):
+        """app.py calls this without passing a budget, so the default has
+        to be the documented per-request cap rather than no cap at all."""
+        with mock.patch.object(ai_classifier, "classify_one",
+                               return_value=self._verdict()) as scorer:
+            ai_classifier.classify_batch(self.cfg, self.IDS, ["bac"])
+        for call in scorer.call_args_list:
+            budget = call.kwargs.get("budget")
+            self.assertIsNotNone(budget, "classify_one was called with no budget")
+            assert budget is not None
+            self.assertLessEqual(budget.left, config.MAX_AI_CALLS_PER_REQUEST)
 
     def test_a_second_pass_reuses_every_cached_verdict(self):
         """Several categories, because the one batched read carries a
@@ -1705,6 +1739,89 @@ class TestAnImpossibleRequestIsNotRetriedOnEveryKey(unittest.TestCase):
             verdict = ai_classifier.classify_one(cfg, advisory(), "bac")
         self.assertTrue(verdict["is_match"])
         self.assertEqual(calls["n"], 3)
+
+
+class TestTheCostCapCountsCallsNotPlans(unittest.TestCase):
+    """The view approves a request on categories x advisories, which is what
+    it plans to spend. A retry spends too, and the error that retries is the
+    one an advisory's own text can cause: a model answering in prose returns
+    no JSON object, which `_parse_verdict` marks retryable. Advisory text is
+    written by whoever filed the advisory. With eight keys that turned an
+    approved 500 calls into 4,000 on the operator's account."""
+
+    def _cfg(self, keys: int):
+        return ai_classifier.AIConfig(
+            provider="glm", base_url="https://x",
+            tokens=[f"k{n}" for n in range(keys)], model="m")
+
+    def test_prose_instead_of_json_cannot_cost_a_call_per_key(self):
+        calls = {"n": 0}
+
+        def prose(*a, **k):
+            calls["n"] += 1
+            return "Certainly! Here is my answer in plain English."
+
+        budget = ai_classifier.CallBudget(3)
+        with mock.patch.object(ai_classifier, "_call_messages", prose), \
+             mock.patch.object(ai_classifier.time, "sleep", lambda s: None), \
+             self.assertRaises(ai_classifier.AIError):
+            ai_classifier.classify_one(self._cfg(8), advisory(), "bac", budget=budget)
+        self.assertEqual(calls["n"], 3,
+                         f"one advisory spent {calls['n']} calls against a budget of 3")
+        self.assertEqual(budget.left, 0)
+
+    def test_without_a_budget_the_old_amplification_is_what_happens(self):
+        """Kept as the measurement, so the number in the docstring above is
+        not folklore. `budget=None` is the library default for a caller that
+        is not serving a request; classify_batch always passes one."""
+        calls = {"n": 0}
+
+        def prose(*a, **k):
+            calls["n"] += 1
+            return "no json here"
+
+        with mock.patch.object(ai_classifier, "_call_messages", prose), \
+             mock.patch.object(ai_classifier.time, "sleep", lambda s: None), \
+             self.assertRaises(ai_classifier.AIError):
+            ai_classifier.classify_one(self._cfg(8), advisory(), "bac")
+        self.assertEqual(calls["n"], 8)
+
+    def test_one_budget_covers_every_category_in_the_request(self):
+        """Two categories over the same advisories is one request and one
+        cap, so a per-category budget would hand back the cap per category."""
+        calls = {"n": 0}
+
+        def ok(*a, **k):
+            calls["n"] += 1
+            return '{"is_match": true, "confidence": 0.9}'
+
+        budget = ai_classifier.CallBudget(3)
+        cfg = self._cfg(1)
+        pair = [advisory(), advisory(advisory_id="GHSA-2", ghsa_id="GHSA-2")]
+        with mock.patch.object(ai_classifier, "_call_messages", ok):
+            for category in ("bac", "sqli"):
+                ai_classifier.classify_many(cfg, pair, category, max_workers=1,
+                                            budget=budget)
+        self.assertEqual(calls["n"], 3, "the budget did not span the categories")
+        self.assertEqual(budget.left, 0)
+
+    def test_a_spent_budget_is_an_error_verdict_not_a_sunk_batch(self):
+        """classify_many turns a refused call into a per-advisory error, so
+        the advisories that were classified before the budget ran out are
+        still returned."""
+        def ok(*a, **k):
+            return '{"is_match": true, "confidence": 0.9}'
+
+        budget = ai_classifier.CallBudget(1)
+        pair = [advisory(), advisory(advisory_id="GHSA-2", ghsa_id="GHSA-2")]
+        with mock.patch.object(ai_classifier, "_call_messages", ok):
+            out = ai_classifier.classify_many(self._cfg(1), pair, "bac",
+                                              max_workers=1, budget=budget)
+        verdicts = [v for v in out.values() if "error" not in v]
+        refused = [v for v in out.values() if "error" in v]
+        self.assertEqual(len(verdicts), 1)
+        self.assertEqual(len(refused), 1)
+        self.assertIn("AI call limit", refused[0]["error"])
 
 
 class TestNoVerdictsIsNotAVerdict(unittest.TestCase):

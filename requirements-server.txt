@@ -1,0 +1,12 @@
+# What the container serves with, kept here rather than inline in the
+# Dockerfile.
+#
+# `pip install -r requirements.txt "gunicorn==23.0.0"` put the production
+# HTTP server in a place no dependency tool looks: `pip list --outdated`
+# against requirements.txt never saw it, and neither would any scanner that
+# reads requirements files. It is the process that terminates every request
+# in the image, so it is the last dependency that should be invisible.
+#
+# Vercel installs requirements.txt only and runs its own server, so this
+# file is for the Docker image.
+gunicorn==23.0.0

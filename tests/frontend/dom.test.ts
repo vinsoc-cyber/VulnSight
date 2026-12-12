@@ -58,22 +58,38 @@ afterEach(() => {
 
 describe('redirectToSignIn', () => {
   test('goes to /login with the whole view, path and query, encoded in next', () => {
-    dom.redirectToSignIn();
+    dom.redirectToSignIn('abc123');
     assert.deepEqual(location.assigned, ['/login?next=%2F%3Fecosystem%3Dnpm%26severity%3Dhigh']);
     assert.equal(session.length, 0, 'nothing is parked when there is no query to keep');
   });
 
-  test('parks the query on screen, under its one key, for the page to restore', () => {
+  test('parks the query under the account that was running it', () => {
     const query = { categories: ['bac'], ecosystem: 'npm' };
-    dom.redirectToSignIn(query);
-    assert.deepEqual([...session.data.keys()], [dom.PENDING_QUERY_KEY]);
-    assert.deepEqual(JSON.parse(session.data.get(dom.PENDING_QUERY_KEY)!), query);
+    dom.redirectToSignIn('abc123', query);
+    const key = dom.pendingQueryKey('abc123');
+    assert.deepEqual([...session.data.keys()], [key]);
+    assert.deepEqual(JSON.parse(session.data.get(key)!), query);
     assert.equal(location.assigned.length, 1);
+  });
+
+  test('a second account on the same browser is not handed the first one\'s query', () => {
+    // /login takes any account's credentials and comes back to next_url.
+    // Unscoped, the restore ran for whoever signed in, and a toast told
+    // them it was theirs: the bug class and package someone else was
+    // researching, on a shared machine.
+    dom.redirectToSignIn('alice-hash', { categories: ['bac'], affects: 'log4j' });
+    assert.equal(session.data.get(dom.pendingQueryKey('bob-hash')), undefined);
+    assert.notEqual(dom.pendingQueryKey('alice-hash'), dom.pendingQueryKey('bob-hash'));
+  });
+
+  test('the pre-scoping key is not what anything writes now', () => {
+    dom.redirectToSignIn('abc123', { categories: ['bac'] });
+    assert.equal(session.data.get(dom.LEGACY_PENDING_QUERY_KEY), undefined);
   });
 
   test('still signs in when sessionStorage refuses the write', () => {
     session.fail = true;
-    assert.doesNotThrow(() => dom.redirectToSignIn({ categories: ['bac'] }));
+    assert.doesNotThrow(() => dom.redirectToSignIn('abc123', { categories: ['bac'] }));
     assert.equal(location.assigned.length, 1);
   });
 });
@@ -152,7 +168,11 @@ test('no source handles a credential: no token header, no cookie access, one ses
     const source = readFileSync(join(SRC, name), 'utf8');
     assert.doesNotMatch(source, /X-VulnSight-Token|Authorization|document\.cookie/i, name);
     for (const [, key] of source.matchAll(/sessionStorage\.(?:setItem|getItem|removeItem)\(([^,)]+)/g)) {
-      assert.equal(key?.trim(), 'PENDING_QUERY_KEY', `${name} uses sessionStorage for ${key}`);
+      // The capture stops at the first `)`, so a call reads as
+      // `pendingQueryKey(scope`. What matters is that every sessionStorage
+      // key in the sources is the parked query and nothing else.
+      assert.match(key?.trim() ?? '', /^(PENDING_QUERY_KEY|LEGACY_PENDING_QUERY_KEY|pendingQueryKey\()/,
+        `${name} uses sessionStorage for ${key}`);
     }
   }
   assert.doesNotMatch(readFileSync(join(ROOT, 'static', 'app.js'), 'utf8'), /X-VulnSight-Token|document\.cookie/i, 'static/app.js');

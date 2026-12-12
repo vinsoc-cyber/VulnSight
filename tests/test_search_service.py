@@ -1054,6 +1054,50 @@ class TestTheUserIsToldWhatWasNotHonoured(PgTestCase, unittest.TestCase):
         self.assertEqual([w for w in out.warnings if "merge order" in w], [])
 
 
+class TestAnOsvWalkThatRanOutSaysSo(PgTestCase, unittest.TestCase):
+    """The scan budget stops an unbounded walk; this is the other half of
+    it. A short answer handed over as a complete one is the failure this
+    tool exists to avoid, and the budget created a new way to produce one."""
+
+    def _run(self, body, *, spend: bool):
+        def fake_fetch_osv(*_a, budget=None, **_kw):
+            if budget is not None and spend:
+                budget.left = 0
+                budget.spend()
+            return []
+
+        def fake_fetch_native(*_a, budget=None, **_kw):
+            if budget is not None and spend:
+                budget.left = 0
+                budget.spend()
+            return []
+
+        with mock.patch.object(search_service.ghsa, "fetch_advisories", return_value=[]), \
+             mock.patch.object(search_service.osv_client, "fetch_osv", fake_fetch_osv), \
+             mock.patch.object(search_service.osv_client, "fetch_osv_native",
+                               fake_fetch_native), \
+             mock.patch.object(search_service.osv_client, "supported_ecosystem",
+                               return_value=True), \
+             mock.patch.object(search_service.epss_client, "fetch_epss", return_value={}):
+            return search_service.run_search(search_service.parse_search_query(body))
+
+    def test_a_truncated_walk_is_reported(self):
+        for sources, expected in (("osv", "OSV: stopped after reading"),
+                                  ("osv-native", "OSV native: stopped after reading")):
+            with self.subTest(sources=sources):
+                out = self._run({"categories": ["bac"], "sources": [sources],
+                                 "ecosystem": "maven"}, spend=True)
+                self.assertTrue(
+                    any(w.startswith(expected) for w in out.warnings),
+                    f"nothing told the caller the walk was cut: {out.warnings}")
+
+    def test_a_walk_that_finished_is_not_reported_as_cut(self):
+        out = self._run({"categories": ["bac"], "sources": ["osv"],
+                         "ecosystem": "maven"}, spend=False)
+        self.assertFalse([w for w in out.warnings if "stopped after reading" in w],
+                         "a complete answer was presented as truncated")
+
+
 class TestTheGhsaRankingCaveatOnlyWhenTheCutHappened(PgTestCase, unittest.TestCase):
     """GHSA can order by published, updated and CVE id; for risk and the EPSS
     sorts it is asked for the newest `max_results` and the page is ranked

@@ -130,7 +130,7 @@
 
     function renderOperation(spec, path, method, op) {
       const parts = [];
-      parts.push('<h2><span class="m m-' + method + '">' + method.toUpperCase() +
+      parts.push('<h2><span class="m m-' + esc(method) + '">' + esc(method.toUpperCase()) +
         '</span> <code>' + esc(path) + '</code></h2>');
       if (op.summary) parts.push('<p class="lede">' + esc(op.summary) + '</p>');
       if (op.description) {
@@ -156,7 +156,7 @@
       parts.push('<h3>Responses</h3><table class="fields"><tbody>' +
         Object.keys(op.responses).map((code) => {
           const r = op.responses[code];
-          return '<tr><td><code class="code-' + code[0] + '">' + esc(code) +
+          return '<tr><td><code class="code-' + esc(code[0]) + '">' + esc(code) +
             '</code></td><td colspan="2">' + esc(r.description || '') + '</td></tr>';
         }).join('') + '</tbody></table>');
 
@@ -187,7 +187,7 @@
 
         nav.innerHTML = ops.map((o, i) =>
           '<button type="button" data-i="' + i + '">' +
-          '<span class="m m-' + o.method + '">' + o.method.toUpperCase() +
+          '<span class="m m-' + esc(o.method) + '">' + esc(o.method.toUpperCase()) +
           '</span><code>' + esc(o.path.replace('/api/v1', '')) + '</code></button>'
         ).join('');
 

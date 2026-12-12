@@ -1,7 +1,7 @@
 # Testing
 
 ```bash
-.venv/bin/python -m unittest discover -s tests        # 1550 tests: 1389 offline + 161 browser
+.venv/bin/python -m unittest discover -s tests        # 1584 tests: 1423 offline + 161 browser
 .venv/bin/python -m unittest discover -s tests -v     # with names
 .venv/bin/python tests/test_app.py                    # a single file
 ```
@@ -16,28 +16,28 @@ GHSA, NVD, OSV and the AI provider are all mocked.
 
 | File | Tests | Covers |
 |---|---|---|
-| `test_search_service.py` | 107 | query parsing, merge/dedupe, sort, filters, per-source degradation |
-| `test_repos.py` | 12 | which repository an advisory is about: forge URLs, pages that are not repositories, one project spelled two ways |
+| `test_search_service.py` | 109 | query parsing, merge/dedupe, sort, filters, per-source degradation |
+| `test_repos.py` | 14 | which repository an advisory is about: forge URLs, pages that are not repositories, one project spelled two ways |
 | `test_ranking.py` | 19 | the order a board is read in: count, then recency; severity reported and not ranked on; the window |
 | `test_repo_board.py` | 49 | a board is built, kept, re-served and refreshed, and says how old it is |
 | `test_cli.py` | 28 | the terminal commands: what they print, what reaches the service, and that a bad day ends in a sentence |
 | `test_repo_kind.py` | 29 | what a repository is, read from its own words: the two readings that look obvious and are wrong |
 | `test_deps_dev.py` | 21 | the registry answer, and every way it can fail to arrive without being read as zero |
-| `test_ai_classifier.py` | 134 | prompt fence, verdict aggregation, key rotation, cooldowns kept in the database, the stored provider winning over the environment, cost cap |
-| `test_app.py` | 142 | routes, guards, `/api/v1` aliases, job endpoints, JSON errors; every element `frontend/src` looks up is on the page once, the pages carry nothing the CSP refuses and every asset they name is served; sign-in, the session cookie, bearer tokens, the auth check on every route, `503` when the database drops mid-request |
+| `test_ai_classifier.py` | 140 | prompt fence, verdict aggregation, key rotation, cooldowns kept in the database, the stored provider winning over the environment, cost cap |
+| `test_app.py` | 143 | routes, guards, `/api/v1` aliases, job endpoints, JSON errors; every element `frontend/src` looks up is on the page once, the pages carry nothing the CSP refuses and every asset they name is served; sign-in, the session cookie, bearer tokens, the auth check on every route, `503` when the database drops mid-request |
 | `test_cwe_categories.py` | 47 | taxonomy invariants, `cwe:<id>`, picker catalog, keyword precision |
-| `test_security.py` | 42 | CSRF origin check, token parsing and comparison, the shared rate limiter and its in-process fallback, proxy trust, the debug guard |
-| `test_nvd_client.py` | 48 | date windowing, normalisation, rate-limit and 403 handling |
-| `test_http_retry.py` | 32 | the one retry policy: backoff, `Retry-After`, deadlines, what retries |
-| `test_osv_client.py` | 54 | normalisation, download cap, ingest as a diff, the compression dictionary, keyword tags, paged newest-first queries, the stale-index fallback, a read across an ingest |
+| `test_security.py` | 46 | CSRF origin check, token parsing and comparison, the shared rate limiter and its in-process fallback, proxy trust, the debug guard |
+| `test_nvd_client.py` | 50 | date windowing, normalisation, rate-limit and 403 handling |
+| `test_http_retry.py` | 36 | the one retry policy: backoff, `Retry-After`, deadlines, what retries |
+| `test_osv_client.py` | 58 | normalisation, download cap, ingest as a diff, the compression dictionary, keyword tags, paged newest-first queries, the stale-index fallback, a read across an ingest |
 | `test_ui_e2e.py` | 161 | the real UI in a browser; *optional*, see below |
 | `test_cache.py` | 21 | advisories and AI verdicts in PostgreSQL: upserts, batched reads, fingerprinted verdicts across categories |
 | `test_doc_sync_tools.py` | 34 | the module-map, bug-class and testing-doc generators: rewrite, `--check`, alignment, failure paths |
 | `test_jobs.py` | 51 | job lifecycle, orphan reconciliation by heartbeat across processes, error redaction, pruning, queue depth |
-| `test_ghsa_client.py` | 45 | where the token comes from, the request, retries, cursor pagination, `Link` parsing |
+| `test_ghsa_client.py` | 48 | where the token comes from, the request, retries, cursor pagination, `Link` parsing |
 | `test_generate_cwe_catalog.py` | 24 | generated Python compiles, and XML attributes cannot inject code |
 | `test_docs.py` | 23 | doc/code agreement: quoted numbers, routes, env vars, links, counts, the design doc's tokens against `frontend/styles/app.css` |
-| `test_deployment.py` | 54 | Dockerfile, compose, entrypoint and run.sh: compose's own `db` service, refusing to start without `DATABASE_URL`, `*_FILE` secrets, the user it drops to, exact pins, head parity |
+| `test_deployment.py` | 59 | Dockerfile, compose, entrypoint and run.sh: compose's own `db` service, refusing to start without `DATABASE_URL`, `*_FILE` secrets, the user it drops to, exact pins, head parity |
 | `test_cleanup_stays_clean.py` | 72 | the fixes no revert can reach: dead code gone, extractions callable, caches consulted |
 | `test_records.py` | 18 | the shared per-record guard: one bad advisory costs one advisory |
 | `test_cvss.py` | 12 | v3.0/3.1 base scores against spec vectors |
@@ -50,7 +50,7 @@ GHSA, NVD, OSV and the AI provider are all mocked.
 | `test_db.py` | 32 | the test runner never reaches the `.env` database, transactions, migrations: idempotent, checksummed, refused when edited, applied once by two instances booting together |
 | `test_crypto.py` | 23 | AES-256-GCM bound to its row, `VULNSIGHT_SECRET_KEY` validation, scrypt hashing and rehash, token hashing |
 | `test_accounts.py` | 39 | users, sign-in that costs the same for an unknown account, sessions, API tokens |
-| `test_ai_store.py` | 27 | providers, encrypted keys in rotation order, the read cache, cooldowns that are never shortened |
+| `test_ai_store.py` | 28 | providers, encrypted keys in rotation order, the read cache, cooldowns that are never shortened |
 | `test_admin.py` | 43 | every `modules.admin` command, and `import-legacy` from each shipped SQLite schema and the cooldown file |
 
 ## The database the suite runs against
@@ -326,7 +326,7 @@ not test the broken behaviour.
 .venv/bin/python tools/revert_checks.py cooldown   # one, by label
 ```
 
-For each of 319 named bugs it re-introduces the bug in the working tree, runs the
+For each of 336 named bugs it re-introduces the bug in the working tree, runs the
 test module that should notice, and requires the suite to go **red**, then
 restores the file. A revert that leaves the suite green means that fix is not
 covered, whatever any summary claims. A revert whose module runs out of

@@ -558,8 +558,81 @@ class TestDependenciesArePinnedExactly(unittest.TestCase):
             with self.subTest(requirement=name):
                 self.assertIn(name, names)
 
-    def test_gunicorn_is_pinned_too(self):
-        self.assertRegex(_read("Dockerfile"), r'"gunicorn==[0-9]')
+    def test_gunicorn_is_pinned_where_a_dependency_tool_can_see_it(self):
+        """It was pinned inline in the Dockerfile, which is a place no
+        dependency tool looks: `pip list --outdated` against
+        requirements.txt never saw the process that terminates every
+        request in the image, and neither would a scanner reading
+        requirements files."""
+        server = _read("requirements-server.txt")
+        self.assertRegex(server, r"(?m)^gunicorn==[0-9][^,]*$")
+        dockerfile = _read("Dockerfile")
+        self.assertIn("requirements-server.txt", dockerfile)
+        self.assertNotRegex(dockerfile, r'"gunicorn==',
+                            "pinned inline again, out of sight of the tooling")
+
+    def test_the_server_requirements_are_pinned_exactly_as_well(self):
+        for line in [ln.strip() for ln in _read("requirements-server.txt").splitlines()
+                     if ln.strip() and not ln.strip().startswith("#")]:
+            with self.subTest(requirement=line):
+                self.assertRegex(line, r"^[A-Za-z0-9_.\-]+==[0-9][^,]*$")
+
+    def test_the_libraries_on_the_request_path_are_pinned_too(self):
+        """Werkzeug parses every request and Jinja2 renders every page.
+        Pinning only the five direct names left both resolved at build
+        time, so a security release in either changed nothing in this file
+        and the cached layer shipped the old wheel."""
+        names = {line.partition("==")[0] for line in self._requirements()}
+        for name in ("Werkzeug", "Jinja2", "MarkupSafe", "itsdangerous"):
+            with self.subTest(requirement=name):
+                self.assertIn(name, names)
+
+
+class TestEveryFileTheDocsAskForIsIgnored(unittest.TestCase):
+    """A credential the documentation tells the operator to create in the
+    working directory is one `git add -A` from a public commit, and this
+    repository pushes to a public fork."""
+
+    def _ignored(self, name: str) -> bool:
+        """Read .gitignore rather than shell out to `git check-ignore`: the
+        revert battery runs the suite against a copy of the tree with no
+        .git directory, where the command answers "not ignored" for
+        everything and this test would fail at baseline instead of
+        measuring anything."""
+        import fnmatch
+        for line in _read(".gitignore").splitlines():
+            rule = line.strip()
+            if not rule or rule.startswith(("#", "!")):
+                continue
+            if fnmatch.fnmatch(name, rule.rstrip("/")):
+                return True
+        return False
+
+    def test_the_credential_files_the_docs_name_are_git_ignored(self):
+        # .gh_token is `gh auth token > .gh_token` from docker-compose.yml;
+        # the rest are the pre-PostgreSQL state files and the AI cooldown.
+        for name in (".env", ".gh_token", ".vulnsight_api_token",
+                     "advisories.db", ".ai_key_cooldown.json"):
+            with self.subTest(name=name):
+                self.assertTrue(self._ignored(name),
+                                f"{name} can be committed")
+
+    def test_the_same_files_stay_out_of_the_build_context(self):
+        """Not COPYed into a layer, but the context is uploaded to the
+        daemon whole, and a credential should not travel for no reason."""
+        dockerignore = _read(".dockerignore")
+        for name in (".env", ".gh_token"):
+            with self.subTest(name=name):
+                self.assertIn(name, dockerignore)
+
+    def test_the_function_bundle_excludes_them_too(self):
+        import json
+        with open(os.path.join(ROOT, "vercel.json"), encoding="utf-8") as handle:
+            spec = json.load(handle)
+        excluded = spec["functions"]["wsgi.py"]["excludeFiles"]
+        for name in (".env", ".gh_token", "advisories.db"):
+            with self.subTest(name=name):
+                self.assertIn(name, excluded)
 
 
 class TestCredentialsNeedNotLiveInTheEnvironment(unittest.TestCase):

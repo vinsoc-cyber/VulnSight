@@ -10,6 +10,10 @@ __pycache__
 advisories.db
 advisories.db-wal
 advisories.db-shm
+# Never COPYed into a layer, but build context is uploaded to the daemon
+# whole, and a credential should not travel for no reason.
+.gh_token
+*.token
 osv_cache/
 data/
 tests/

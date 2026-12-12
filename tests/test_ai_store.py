@@ -129,6 +129,29 @@ class TestKeys(AiStoreTestCase):
         with self.assertRaises(crypto.DecryptionError):
             ai_store.load_provider("openai")
 
+    def test_a_ciphertext_moved_within_one_provider_is_caught_too(self):
+        """The context binds a ciphertext to its provider, which is one
+        row's worth short: two keys of the same provider share a context,
+        so swapping their blobs decrypts cleanly and each row's stored
+        fingerprint then names the other key. That fingerprint is what
+        cooldowns and `ai key remove` are keyed on, so a park or a delete
+        would land on the wrong one. The fingerprint is free to check."""
+        ai_store.add_key("glm", "sk-live-1")
+        ai_store.add_key("glm", "sk-live-2")
+        with db.connection() as conn:
+            # One row keeps its fingerprint and gets the other's ciphertext.
+            blobs = conn.execute(
+                "SELECT fingerprint, ciphertext FROM ai_api_keys"
+                " WHERE provider = 'glm' ORDER BY position").fetchall()
+            conn.execute(
+                "UPDATE ai_api_keys SET ciphertext = %s"
+                " WHERE provider = 'glm' AND fingerprint = %s",
+                (blobs[1]["ciphertext"], blobs[0]["fingerprint"]))
+        ai_store.invalidate()
+        # The good row still opens; the rewritten one is skipped, not served
+        # under a fingerprint that is not its own.
+        self.assertEqual(self._tokens(), ["sk-live-2"])
+
     def test_a_wrong_secret_key_is_an_error_not_a_provider_with_no_keys(self):
         """Quietly answering "no keys" would hide a configuration mistake
         behind every AI request failing for another reason."""

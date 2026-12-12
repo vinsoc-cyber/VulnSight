@@ -16,6 +16,7 @@ Separate modules keep concurrent work from colliding in one long list.
 
 from __future__ import annotations
 
+from . import audit
 from . import cleanup
 from . import core
 from . import declutter
@@ -47,6 +48,7 @@ GROUPS: dict[str, list[Check]] = {
     "storage": storage.CHECKS,
     "qa": qa.CHECKS,
     "register": register.CHECKS,
+    "audit": audit.CHECKS,
 }
 
 

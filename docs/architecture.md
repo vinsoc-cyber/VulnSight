@@ -19,17 +19,17 @@ able to read end to end before pointing it at their credentials.
 ## Module map
 
 ```
-app.py                    1046   Flask routes, sign-in, request guards, response headers
+app.py                    1062   Flask routes, sign-in, request guards, response headers
 modules/
   config.py                 64   minimal .env loader; the AI cost limits
   db.py                    621   connection pool, timeouts, circuit breaker, migrations
   schema.py                412   the schema, as an append-only list of migrations
-  crypto.py                235   AES-256-GCM for stored keys, scrypt passwords, token hashes
+  crypto.py                238   AES-256-GCM for stored keys, scrypt passwords, token hashes
   accounts.py              379   users, browser sessions, API tokens
-  ai_store.py              369   AI providers, their encrypted keys, key cooldowns
+  ai_store.py              383   AI providers, their encrypted keys, key cooldowns
   admin.py                 603   operator CLI: migrate, users, AI keys, tokens, OSV, legacy import
-  search_service.py       1114   the pipeline: parse -> fetch -> merge -> sort -> enrich
-  repos.py                  89   which repository an advisory is about
+  search_service.py       1132   the pipeline: parse -> fetch -> merge -> sort -> enrich
+  repos.py                  97   which repository an advisory is about
   ranking.py               152   repositories ranked by how often a class recurs
   repo_board.py            369   building, keeping and re-serving a board
   repo_kind.py             245   what a repository is: library, application, plugin
@@ -37,27 +37,27 @@ modules/
   cli.py                   213   searching and ranking from a terminal
   query_filters.py         167   one filter vocabulary, applied after the merge
   records.py                69   per-record normalize guard shared by the clients
-  http_retry.py            181   one retry/backoff policy for all four upstreams
+  http_retry.py            211   one retry/backoff policy for all four upstreams
   cwe_categories.py        775   bug classes, labels, cwe:<id> ad-hoc classes, keywords
   cwe_catalog.py          2206   GENERATED -- full MITRE names/aliases (tools/)
-  ghsa_client.py           494   api.github.com/advisories, the token, cursor pagination, normalize()
-  nvd_client.py            501   NVD API v2, 120-day windowing, rate-limit sleeps
-  osv_client.py            939   bulk export ingested into osv_records; CWE + keyword queries
+  ghsa_client.py           505   api.github.com/advisories, the token, cursor pagination, normalize()
+  nvd_client.py            505   NVD API v2, 120-day windowing, rate-limit sleeps
+  osv_client.py            984   bulk export ingested into osv_records; CWE + keyword queries
   epss_client.py           159   FIRST EPSS scores, batched
   cvss.py                  124   CVSS v3.0/3.1 base score from vector (spec rounding)
   cache.py                 434   advisories, AI verdicts and job rows in PostgreSQL
   jobs.py                  459   submit/poll queue for slow searches; in-flight heartbeat
-  ai_classifier.py        1352   provider client, prompt, verdict cache, key rotation
+  ai_classifier.py        1407   provider client, prompt, verdict cache, key rotation
   openapi.py               955   the OpenAPI description of /api/v1
-  security.py              369   CSRF origin check, bearer-token parsing, shared rate limiter
+  security.py              431   CSRF origin check, bearer-token parsing, shared rate limiter
 templates/index.html       428   page shell -- HTML and Jinja; server data arrives in window.BOOT
 templates/login.html        45   the sign-in form
 frontend/
   build.mjs                 93   esbuild + Tailwind into static/; --check fails on drift
-  src/main.ts             1279   the page controller: query, finder, register, list, detail, AI pass
+  src/main.ts             1282   the page controller: query, finder, register, list, detail, AI pass
   src/render.ts            260   HTML for rows, detail, finder options, register, chips, history
   src/queue.ts             155   result order, verdict staleness, AI call estimate, CSV rows
-  src/dom.ts               137   element lookup, toasts, apiGet and apiPost, the session-ended redirect
+  src/dom.ts               148   element lookup, toasts, apiGet and apiPost, the session-ended redirect
   src/finder.ts            138   the class + CWE catalog and the finder's ranking
   src/types.ts             111   the shapes of window.BOOT and the API responses
   src/history.ts           102   recent searches: per-account key, signature dedupe, sanitising
@@ -73,7 +73,7 @@ tools/
   audit_tests.py           448   finds tests that can no longer fail
   design_audit.py          864   measures contrast/targets/focus in a real browser
   generate_cwe_catalog.py  352   regenerates modules/cwe_catalog.py from MITRE XML
-  sync_check_counts.py     215   rewrites the revert-check figures and their index
+  sync_check_counts.py     216   rewrites the revert-check figures and their index
   sync_cwe_catalog_doc.py  147   rewrites the CWE catalog figures in three docs
   revert_checks.py         569   reverts each fix, asserts the suite goes red
   sync_bug_classes_doc.py   95   rewrites the class tables in bug-classes.md

@@ -120,15 +120,19 @@ def _fetch_page(params: dict[str, str], timeout: int = 60) -> dict:
     url = f"{NVD_BASE}?{qs}"
 
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    req = urllib.request.Request(url, headers=headers)
     key = _api_key()
     if key:
-        headers["apiKey"] = key
-
-    req = urllib.request.Request(url, headers=headers)
+        # Unredirected, for the reason ghsa_client gives about the GitHub
+        # token: urllib copies ordinary headers onto a redirect, to whichever
+        # host the Location names, over plain http if it says so. The key is
+        # for NVD alone, and one 30x from anything answering for that host
+        # would otherwise hand it over.
+        req.add_unredirected_header("apiKey", key)
 
     def _once() -> bytes:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read()
+            return http_retry.read_capped(resp, what="NVD response")
 
     try:
         data = http_retry.with_retries(_once, what="NVD request", attempts=3)

@@ -17,6 +17,13 @@ advisories.db-shm
 osv_cache/
 .vulnsight_api_token
 .ai_key_cooldown.json
+# docker-compose.yml tells the operator to run `gh auth token > .gh_token`
+# so the token reaches the container as a file rather than through an
+# environment anyone can read back out of `docker inspect`. That leaves a
+# live GitHub PAT in the working directory of a repository that pushes to a
+# public fork, one `git add -A` away from being published.
+.gh_token
+*.token
 
 # Coverage data (regenerate with: python -m coverage run -m unittest discover -s tests)
 .coverage

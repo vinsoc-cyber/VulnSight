@@ -416,6 +416,15 @@ def create_app():
         response.headers.setdefault(
             "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
         )
+        # Only when the connection is one: announcing HSTS over plain http
+        # is ignored by browsers, and sending it from a loopback checkout
+        # would pin 127.0.0.1 to https in the operator's own browser for
+        # every other project on that address. The condition is the one the
+        # session cookie's Secure flag uses, so the two cannot disagree.
+        # Vercel sends its own; setdefault leaves whichever arrives first.
+        if _secure_cookies():
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         response.headers.setdefault(
             "Content-Security-Policy",
             "; ".join((
@@ -504,6 +513,10 @@ def create_app():
     def _secure_cookies() -> bool:
         """Mark the session cookie Secure whenever the client reached us over TLS."""
         if request.is_secure or security.env_flag("VULNSIGHT_SECURE_COOKIES", False):
+            return True
+        # A platform that serves HTTPS only is as good as seeing TLS here,
+        # and better than an operator remembering a variable.
+        if security.tls_terminated_by_platform():
             return True
         return (security.env_flag("VULNSIGHT_TRUST_PROXY", False)
                 and request.headers.get("X-Forwarded-Proto", "").lower() == "https")
@@ -1041,6 +1054,9 @@ if __name__ == "__main__":
     host = os.environ.get("HOST", "127.0.0.1").strip() or "127.0.0.1"
     debug = "--debug" in sys.argv
     security.assert_safe_debug(host, debug)
+    published = security.warn_if_published_by_the_dev_server(host)
+    if published:
+        print(published, file=sys.stderr)
     app = create_app()
     print(f"  VulnSight -> http://{host}:{port}")
     app.run(host=host, port=port, debug=debug)

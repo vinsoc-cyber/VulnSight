@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import json
+import urllib.request
 import unittest
 from datetime import datetime, timezone
 from unittest import mock
@@ -313,6 +314,41 @@ class TestDateWindowsDoNotOverlap(unittest.TestCase):
             self.assertEqual((start - end).days, 1,
                              f"gap between {earlier['pubEndDate']} and "
                              f"{later['pubStartDate']}")
+
+
+class TestTheKeyDoesNotFollowARedirect(unittest.TestCase):
+    """urllib copies ordinary headers onto a redirect, to whichever host its
+    Location names, over plain http if it says so. The API key is NVD's
+    alone, so it goes on the request the way the GitHub token does."""
+
+    def _request(self) -> urllib.request.Request:
+        seen = []
+
+        def _urlopen(req, timeout=None):
+            seen.append(req)
+            resp = mock.MagicMock()
+            resp.read.return_value = b'{"vulnerabilities": [], "totalResults": 0}'
+            resp.__enter__ = mock.Mock(return_value=resp)
+            resp.__exit__ = mock.Mock(return_value=False)
+            return resp
+
+        with mock.patch("modules.nvd_client.urllib.request.urlopen", _urlopen):
+            nvd_client._fetch_page({"cweId": "CWE-79"})
+        self.assertTrue(seen, "no request was built")
+        return seen[0]
+
+    @mock.patch.dict(os.environ, {"NVD_API_KEY": "s3cret"})
+    def test_the_key_rides_on_a_header_no_redirect_carries(self):
+        request = self._request()
+        self.assertEqual(request.unredirected_hdrs.get("Apikey"), "s3cret")
+        self.assertNotIn("Apikey", request.headers,
+                         "the key would follow a redirect to any host")
+
+    @mock.patch.dict(os.environ, {"NVD_API_KEY": ""})
+    def test_without_a_key_nothing_is_sent(self):
+        request = self._request()
+        self.assertIsNone(request.unredirected_hdrs.get("Apikey"))
+        self.assertNotIn("Apikey", request.headers)
 
 
 class TestTheQuerySentToNvd(unittest.TestCase):
