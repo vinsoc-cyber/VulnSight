@@ -19,7 +19,7 @@ able to read end to end before pointing it at their credentials.
 ## Module map
 
 ```
-app.py                    1084   Flask routes, sign-in, request guards, response headers
+app.py                    1110   Flask routes, sign-in, request guards, response headers
 modules/
   config.py                 64   minimal .env loader; the AI cost limits
   db.py                    621   connection pool, timeouts, circuit breaker, migrations
@@ -49,7 +49,7 @@ modules/
   jobs.py                  459   submit/poll queue for slow searches; in-flight heartbeat
   ai_classifier.py        1407   provider client, prompt, verdict cache, key rotation
   openapi.py               977   the OpenAPI description of /api/v1
-  security.py              431   CSRF origin check, bearer-token parsing, shared rate limiter
+  security.py              476   CSRF origin check, bearer-token parsing, shared rate limiter
 templates/index.html       428   page shell -- HTML and Jinja; server data arrives in window.BOOT
 templates/login.html        45   the sign-in form
 frontend/

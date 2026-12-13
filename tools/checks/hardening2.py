@@ -482,13 +482,17 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
     (
         # It takes a password, so it is a place to guess one.
         "guessing the password here costs nothing",
+        # Anchored on this route's own wrapped client_key call, because
+        # the gate's line is word for word the sign-in view's. Back to a
+        # peek, which records nothing, and with no allow() behind it a
+        # wrong password at this route costs the guesser nothing at all.
         [("app.py",
-          "        if not accounts.password_matches(person, password):\n"
-          "            if limiter is not None:\n"
-          "                limiter.allow(key)",
-          "        if not accounts.password_matches(person, password):\n"
-          "            if False:\n"
-          "                limiter.allow(key)")],
+          "        key = security.client_key(request.remote_addr,\n"
+          '                                  request.headers.get("X-Forwarded-For"))\n'
+          "        if limiter is not None and not limiter.allow(key):",
+          "        key = security.client_key(request.remote_addr,\n"
+          '                                  request.headers.get("X-Forwarded-For"))\n'
+          "        if limiter is not None and limiter.exhausted(key):")],
         "test_app",
     ),
     (

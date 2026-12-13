@@ -84,8 +84,12 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
     (
         "sign-in attempts are not rate limited",
         [("app.py",
-          "        if limiter is not None and limiter.exhausted(key):",
-          "        if False:")],
+          "        if limiter is not None and not limiter.allow(key):\n"
+          '            return _form("Too many failed sign-in attempts. '
+          'Wait a few minutes and try again.",',
+          "        if False:\n"
+          '            return _form("Too many failed sign-in attempts. '
+          'Wait a few minutes and try again.",')],
         "test_app",
     ),
     (

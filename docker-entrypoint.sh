@@ -35,6 +35,22 @@ else
   echo "   or set GH_TOKEN in .env"
 fi
 
+# The bundled compose database, when nothing else said where to go. This
+# lives here rather than in docker-compose.yml's `environment:` block
+# because anything named there is interpolated into the compose file, and
+# `docker compose config` prints that: with DATABASE_URL named there, the
+# command printed a live production DSN with its password. A literal in
+# this file cannot become somebody's real credential.
+#
+# COMPOSE_DB is set by docker-compose.yml, so this default applies to the
+# bundled database and nowhere else: `docker run` with no DATABASE_URL
+# still stops with the message below rather than quietly looking for a
+# host called `db`.
+if [ -z "${DATABASE_URL:-}" ] && [ -n "${COMPOSE_DB:-}" ]; then
+  export DATABASE_URL="postgresql://vulnsight:${POSTGRES_PASSWORD:-vulnsight}@db:5432/vulnsight"
+  echo "==> DATABASE_URL: the database this compose file starts"
+fi
+
 if [ -z "${DATABASE_URL:-}" ]; then
   echo "!! DATABASE_URL is not set. VulnSight keeps all of its state in PostgreSQL."
   exit 1

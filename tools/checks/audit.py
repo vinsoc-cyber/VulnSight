@@ -185,6 +185,50 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
         "test_frontend_unit",
     ),
 
+    # --- what an anonymous caller can learn ---------------------------------
+    (
+        # Flask answers OPTIONS itself, with an `Allow` header built from
+        # the route table. Waved past the guard, a registered path answered
+        # 200 with its methods and an unregistered one answered 404, and
+        # the pair is an oracle: a sweep with no credentials recovered the
+        # whole table, POST /api/jobs and the OpenAPI routes included.
+        "OPTIONS is waved past the guard and advertises the route table",
+        [("app.py",
+          "        g.user = None\n",
+          "        g.user = None\n"
+          '        if request.method == "OPTIONS":\n'
+          "            return None\n")],
+        "test_app",
+    ),
+
+    # --- what a burst can buy -----------------------------------------------
+    (
+        # Peek, then scrypt, then record: everything already inside the
+        # password check when the budget ran out still finished, so
+        # arriving together bought extra guesses. Measured on the live
+        # deployment: one failure plus twenty at once were all evaluated.
+        "the sign-in budget is peeked before the password and recorded after",
+        [("app.py",
+          "        if limiter is not None and not limiter.allow(key):\n"
+          '            return _form("Too many failed sign-in attempts. '
+          'Wait a few minutes and try again.",',
+          "        if limiter is not None and limiter.exhausted(key):\n"
+          '            return _form("Too many failed sign-in attempts. '
+          'Wait a few minutes and try again.",'),
+         ("app.py",
+          "            # One message for unknown email and wrong password: telling them\n"
+          "            # apart tells an attacker which accounts exist. The hit stays.\n"
+          '            return _form("Incorrect email or password.", 401, email)\n'
+          "        if limiter is not None:\n"
+          "            limiter.refund(key)\n",
+          "            if limiter is not None:\n"
+          "                limiter.allow(key)\n"
+          "            # One message for unknown email and wrong password: telling them\n"
+          "            # apart tells an attacker which accounts exist.\n"
+          '            return _form("Incorrect email or password.", 401, email)\n')],
+        "test_app",
+    ),
+
     # --- what one account can do to another --------------------------------
     (
         # Accounts here are peers with no roles, which licenses spending the
@@ -225,6 +269,27 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
     ),
 
     # --- what ships, and what must not -------------------------------------
+    (
+        # `docker compose config` prints the resolved configuration, which
+        # is the first thing anyone pastes into a bug report. Naming the
+        # DSN in `environment:` interpolated the operator's own into the
+        # compose file, adding a second copy of a credential the command
+        # already prints out of .env.
+        "the compose file interpolates the operator's DSN into itself",
+        [("docker-compose.yml",
+          "      GH_TOKEN: ${GH_TOKEN:-}",
+          "      DATABASE_URL: ${DATABASE_URL:-postgresql://vulnsight:"
+          "${POSTGRES_PASSWORD:-vulnsight}@db:5432/vulnsight}\n"
+          "      GH_TOKEN: ${GH_TOKEN:-}")],
+        "test_deployment",
+    ),
+    (
+        "a bare container quietly looks for a database called db",
+        [("docker-entrypoint.sh",
+          'if [ -z "${DATABASE_URL:-}" ] && [ -n "${COMPOSE_DB:-}" ]; then',
+          'if [ -z "${DATABASE_URL:-}" ]; then')],
+        "test_deployment",
+    ),
     (
         # A tag is mutable: the same name resolves to different bytes over
         # time, so two builds from one commit are not the same image and a

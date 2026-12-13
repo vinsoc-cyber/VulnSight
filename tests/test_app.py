@@ -11,12 +11,14 @@ import os
 import re
 import shlex
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
@@ -1225,6 +1227,41 @@ class TestSignInIsMandatory(_AppCase):
             with self.subTest(path=path):
                 self._assert_refused(client.get(path), path)
 
+    def test_options_does_not_advertise_the_route_table(self):
+        """OPTIONS was waved past the guard as "protocol, not data". What it
+        returns is Flask's automatic `Allow` header, which is the route
+        table: a registered path answered 200 with the methods it takes, an
+        unregistered one answered 404, and the pair is an oracle. An
+        unauthenticated sweep recovered the whole table, including
+        `POST /api/jobs` and the OpenAPI routes, none of which the page's
+        own script ever names."""
+        client = self._make(signed_in=False)
+        known = ("/api/v1/search", "/api/jobs", "/api/cwes",
+                 "/api/v1/openapi.json", "/api/v1/tokens", "/api/ai/classify")
+        unknown = ("/api/cwes/categories", "/api/v1/nope", "/api/admin")
+        for path in known + unknown:
+            with self.subTest(path=path):
+                response = client.open(path, method="OPTIONS")
+                self.assertEqual(response.status_code, 401, path)
+                self.assertEqual(response.get_json(),
+                                 {"error": "Authentication required."})
+                self.assertNotIn("Allow", response.headers,
+                                 f"{path} advertised the methods it takes")
+
+    def test_a_known_and_an_unknown_path_are_indistinguishable(self):
+        """The whole value of the 401 is that it says nothing. Status, body
+        and length have to match whether or not the route is real, for every
+        method, or the difference is the map."""
+        client = self._make(signed_in=False)
+        shapes = set()
+        for path in ("/api/v1/search", "/api/jobs", "/api/v1/zzz-not-real"):
+            for method in ("GET", "POST", "OPTIONS", "PUT", "DELETE", "PATCH"):
+                with self.subTest(path=path, method=method):
+                    r = client.open(path, method=method)
+                    shapes.add((r.status_code, r.get_data(), r.headers.get("Allow")))
+        self.assertEqual(len(shapes), 1,
+                         f"an anonymous caller can tell these apart: {shapes}")
+
     def test_the_public_reads_answer_without_credentials(self):
         client = self._make(signed_in=False)
         with mock.patch("modules.ghsa_client.has_token", return_value=False):
@@ -1510,6 +1547,59 @@ class TestLogin(_AppCase):
         with mock.patch("modules.accounts.authenticate") as authenticate:
             self.assertEqual(self._login().status_code, 429)
         authenticate.assert_not_called()
+
+    def test_a_burst_cannot_buy_more_guesses_than_the_budget(self):
+        """The cap used to be peeked, then the password checked, then a
+        failure recorded. Everything already inside scrypt when the budget
+        ran out still finished, so arriving together bought extra guesses.
+        Measured against the live deployment: one failure plus twenty at
+        once were all evaluated, and only the twenty-second was refused.
+
+        What is counted here is password *evaluations*, not responses: the
+        guard exists to bound how many times an attacker gets to try."""
+        self._make({"VULNSIGHT_RATE_LIMIT": "on", "VULNSIGHT_LOGIN_RATE": "3"},
+                   signed_in=False)
+        budget = 3
+        tried = []
+        counter = threading.Lock()
+        real = accounts.authenticate
+
+        def slow_authenticate(email, password):
+            with counter:
+                tried.append(email)
+            # Holding each evaluation open is what opens the window the old
+            # order left: scrypt is slow, so the real thing holds it too.
+            time.sleep(0.2)
+            return real(email, password)
+
+        def attempt(n):
+            client = self.app.test_client()
+            return client.post("/login", data={"email": f"burst-{n}@example.test",
+                                               "password": "wrong"}).status_code
+
+        with mock.patch("modules.accounts.authenticate", slow_authenticate):
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                codes = [f.result() for f in [pool.submit(attempt, n) for n in range(8)]]
+
+        self.assertLessEqual(
+            len(tried), budget,
+            f"{len(tried)} passwords were checked against a budget of {budget}")
+        self.assertEqual(codes.count(429), 8 - len(tried),
+                         f"statuses {sorted(codes)} do not account for the budget")
+
+    def test_a_sign_in_that_works_still_costs_nothing(self):
+        """Spending first and refunding on success has to keep the property
+        the old order had: a team behind one address is not locked out by
+        signing in."""
+        self._make({"VULNSIGHT_RATE_LIMIT": "on", "VULNSIGHT_LOGIN_RATE": "2"},
+                   signed_in=False)
+        for attempt in range(6):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self._login().status_code, 302)
+        self.assertEqual([self._login(password="guess-0001").status_code,
+                          self._login(password="guess-0002").status_code,
+                          self._login(password="guess-0003").status_code],
+                         [401, 401, 429])
 
     def test_signing_in_never_lands_on_sign_out(self):
         """An expired session's sign-out used to be sent to

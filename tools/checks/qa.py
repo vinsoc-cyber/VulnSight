@@ -83,9 +83,15 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
         # Every attempt was counted, so a team behind one proxy address was
         # locked out after ten successful sign-ins in five minutes.
         "successful sign-ins spend the failed-attempt budget",
+        # The budget is spent before the password is checked now, and
+        # given back when the sign-in works. Take the refund away and every
+        # attempt counts again, which is what locked a team out after ten
+        # sign-ins from one address.
         [("app.py",
-          "        if limiter is not None and limiter.exhausted(key):",
-          "        if limiter is not None and not limiter.allow(key):")],
+          "        if limiter is not None:\n"
+          "            limiter.refund(key)\n"
+          '        ttl = app.config["SESSION_TTL"]',
+          '        ttl = app.config["SESSION_TTL"]')],
         "test_app",
     ),
     (
