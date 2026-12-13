@@ -1,4 +1,19 @@
-FROM python:3.12-slim-bookworm
+# Pinned by digest, not by tag alone. A tag is mutable: the same
+# `python:3.12-slim-bookworm` resolves to different bytes over time, so two
+# builds from one commit are not the same image, and a re-pushed or
+# compromised upstream tag is pulled without a word. The tag stays in front
+# of the digest because it is what a reader needs to know what this is.
+#
+# The cost of a digest is that OS security updates no longer arrive by
+# themselves, so raising it is a deliberate, reviewable step. Check and
+# update with:
+#
+#   python tools/check_base_image.py            # is the pin behind the tag?
+#   python tools/check_base_image.py --update   # rewrite it, then review
+#
+# That tool is the only thing here that talks to a registry, so it is run
+# by hand rather than by the test suite, which is offline by design.
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -819,9 +819,18 @@ def create_app():
             'print(found["count"], "advisories")')
         return {"curl": curl, "python": python}
 
-    def _token_row(row: dict) -> dict:
-        """One token as the UI reads it: never the secret, which is not stored."""
+    def _token_row(row: dict, person: accounts.User) -> dict:
+        """One token as the UI reads it: never the secret, which is not stored.
+
+        `mine` is whether this person may revoke or delete it. The list is
+        still everything, because the inventory is what the dialog is for
+        and an operator should see a token they cannot act on; what they
+        cannot do is end a colleague's running script or erase the record
+        that their token existed. A row with no creator came from the
+        command line and belongs to whoever is at the keyboard.
+        """
         return {
+            "mine": row["created_by"] in (None, person.email),
             "id": row["id"],
             "label": row["label"],
             "state": row["state"],
@@ -834,10 +843,12 @@ def create_app():
     @app.route("/api/tokens")
     @app.route("/api/v1/tokens")
     def api_tokens_list():
-        _person, error = _signed_in_person()
+        person, error = _signed_in_person()
         if error:
             return error
-        return jsonify({"tokens": [_token_row(r) for r in accounts.list_api_tokens()],
+        assert person is not None
+        return jsonify({"tokens": [_token_row(r, person)
+                                   for r in accounts.list_api_tokens()],
                         "default_days": accounts.DEFAULT_TOKEN_DAYS,
                         "max_days": accounts.MAX_TOKEN_DAYS})
 
@@ -903,17 +914,21 @@ def create_app():
                 limiter.allow(key)
             # The same message a sign-in gives, for the same reason.
             return jsonify({"error": "Incorrect password."}), 403
-        if not accounts.delete_api_token(token_id):
+        if not accounts.delete_api_token(token_id, owner=person):
+            # The same answer for "no such token" and "not yours": which
+            # one it is would say whether an id exists, and the ids are
+            # sequential.
             return jsonify({"error": "No such token."}), 404
         return jsonify({"deleted": token_id})
 
     @app.route("/api/tokens/<int:token_id>/revoke", methods=["POST"])
     @app.route("/api/v1/tokens/<int:token_id>/revoke", methods=["POST"])
     def api_tokens_revoke(token_id: int):
-        _person, error = _signed_in_person()
+        person, error = _signed_in_person()
         if error:
             return error
-        if not accounts.revoke_api_token(token_id):
+        assert person is not None
+        if not accounts.revoke_api_token(token_id, owner=person):
             return jsonify({"error": "No such active token."}), 404
         return jsonify({"revoked": token_id})
 

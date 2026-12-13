@@ -426,9 +426,15 @@ _BOARD = {
 _API_TOKEN = {
     "type": "object",
     "required": ["id", "label", "state", "created_at", "created_by",
-                 "last_used_at", "expires_at"],
+                 "last_used_at", "expires_at", "mine"],
     "properties": {
         "id": {"type": "integer"},
+        "mine": {"type": "boolean",
+                 "description": "Whether this account may revoke or delete "
+                                "it here. The list is every token in the "
+                                "deployment; acting on one is the account "
+                                "that minted it, or anyone when it was "
+                                "minted from the command line."},
         "label": {"type": "string", "description": "What uses it."},
         "state": {"type": "string", "enum": ["live", "expired", "revoked"],
                   "description": "Decided by the server's clock, the one the "
@@ -853,6 +859,11 @@ def build_spec(server_url: str = "/") -> dict:
                 "get": {
                     "operationId": "listTokens",
                     "summary": "Every API token, without its secret",
+                    "description": (
+                        "Every token in the deployment, which is what the "
+                        "inventory is for. `mine` says which ones this "
+                        "account may revoke or delete."
+                    ),
                     "security": [{_SESSION_SCHEME: []}],
                     "responses": {
                         "200": _json_response("Tokens", _TOKEN_LIST),
@@ -892,7 +903,12 @@ def build_spec(server_url: str = "/") -> dict:
                         "working.\n\n"
                         "A wrong password spends from the same budget a failed "
                         "sign-in does, because it is the same guess at the same "
-                        "password; a successful delete spends nothing."
+                        "password; a successful delete spends nothing.\n\n"
+                        "The password is the acting account's, which answers a "
+                        "borrowed unlocked browser and not a second account, so "
+                        "this is scoped as well: a token another account minted "
+                        "answers 404, the same as one that does not exist. Use "
+                        "`python -m modules.admin` for anyone's."
                     ),
                     "security": [{_SESSION_SCHEME: []}],
                     "parameters": [{
@@ -931,6 +947,12 @@ def build_spec(server_url: str = "/") -> dict:
                     "description": (
                         "Each process caches a token lookup for 30 seconds, so "
                         "a script already running may be answered for that long."
+                        "\n\nScoped to the account that minted the token, or "
+                        "to anyone when the command line minted it: a token "
+                        "another account owns answers 404, the same as one that "
+                        "does not exist. `python -m modules.admin token revoke "
+                        "ID` is unscoped, because it already holds the database "
+                        "credential."
                     ),
                     "security": [{_SESSION_SCHEME: []}],
                     "parameters": [{

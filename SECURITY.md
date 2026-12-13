@@ -114,7 +114,12 @@ bugs.
 
 What accounts do **not** have: roles (every account can search and spend AI
 budget), self-service sign-up or password reset (both are command-line only),
-multi-factor authentication, or per-account lockout. Guessing spread across many
+multi-factor authentication, or per-account lockout. Accounts are peers, but
+not over each other's API tokens: the dialog lists every token in the
+deployment, and revoking or deleting one through the API is scoped to the
+account that minted it (a token minted from the command line has no owner
+and is anyone's). The command line itself is unscoped, because it already
+holds `DATABASE_URL`. Guessing spread across many
 addresses is bounded only by scrypt's cost and the password's strength.
 
 ### Secrets at rest

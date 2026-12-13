@@ -19,6 +19,7 @@ function token(over: Partial<ApiToken> = {}): ApiToken {
     created_by: 'someone@example.com',
     last_used_at: null,
     expires_at: '2027-03-11T10:00:00+00:00',
+    mine: true,
     ...over,
   };
 }
@@ -104,6 +105,27 @@ describe('rows', () => {
     assert.match(html, /data-delete="7"/);
     assert.match(html, /data-live="true"/,
                  'the confirmation has to say deleting a live token stops it working');
+  });
+
+  test('a colleague\'s token is listed without buttons that would only fail', () => {
+    // Accounts are peers with no roles. The inventory is what the dialog is
+    // for, so the row stays; the server refuses the actions either way, and
+    // a button that always fails is worse than no button.
+    const html = tokenRowHtml(token({ id: 7, mine: false, created_by: 'alice@example.test' }));
+    assert.ok(!html.includes('data-revoke'), 'a peer was offered Revoke');
+    assert.ok(!html.includes('data-delete'), 'a peer was offered Delete');
+    assert.match(html, /Created by alice@example\.test/,
+                 'nothing said why the row has no actions');
+  });
+
+  test('a row with no `mine` field is treated as mine', () => {
+    // An older server does not send it, and the page must not answer that
+    // by hiding every button it has.
+    const rest: ApiToken = token({ id: 7 });
+    delete rest.mine;
+    const html = tokenRowHtml(rest);
+    assert.match(html, /data-revoke="7"/);
+    assert.match(html, /data-delete="7"/);
   });
 
   test('the delete button names the token it would remove', () => {
