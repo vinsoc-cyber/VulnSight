@@ -19,7 +19,7 @@ able to read end to end before pointing it at their credentials.
 ## Module map
 
 ```
-app.py                    1110   Flask routes, sign-in, request guards, response headers
+app.py                    1134   Flask routes, sign-in, request guards, response headers
 modules/
   config.py                 64   minimal .env loader; the AI cost limits
   db.py                    621   connection pool, timeouts, circuit breaker, migrations

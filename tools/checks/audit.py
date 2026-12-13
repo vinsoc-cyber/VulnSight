@@ -201,6 +201,17 @@ CHECKS: list[tuple[str, list[Edit], str]] = [
         "test_app",
     ),
 
+    (
+        # /api/docs answered a browser with a redirect while an
+        # unregistered path under /api/ answered a JSON 401, so the pair
+        # still said which of the two exists after OPTIONS was closed.
+        "the refusal shape is chosen per endpoint and says which paths exist",
+        [("app.py",
+          '        if request.path.startswith("/api/") and not _prefers_html():',
+          "        if _is_api_request():")],
+        "test_app",
+    ),
+
     # --- what a burst can buy -----------------------------------------------
     (
         # Peek, then scrypt, then record: everything already inside the
