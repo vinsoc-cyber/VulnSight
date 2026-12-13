@@ -187,8 +187,31 @@ def _is_api_request() -> bool:
 
     By path, because a path that matches no route has no endpoint to ask --
     except /api/docs, which is a page a person opens in a browser.
+
+    For a caller that has already been authenticated. The *unauthenticated*
+    refusal cannot use this: see _prefers_html.
     """
     return request.path.startswith("/api/") and request.endpoint not in _HTML_UNDER_API
+
+
+def _prefers_html() -> bool:
+    """Whether this caller would rather have a page than JSON.
+
+    Read from the request's own Accept header, not from which endpoint
+    matched, and only for deciding the shape of a refusal to an
+    unauthenticated caller. Deciding that by endpoint is what made
+    /api/docs answer a browser-shaped 302 while an unregistered path under
+    /api/ answered a 401, so the pair said which of the two exists. Here
+    the answer depends on what the caller said about itself and on nothing
+    the server knows, so a real path and an invented one cannot differ.
+
+    Strictly greater, not >=: a browser sends `text/html` explicitly and
+    picks up `application/json` only from a lower-weighted `*/*`, while
+    curl and urllib send `*/*` alone, which weights the two the same. So a
+    script with no opinion gets JSON, which is what a script can read.
+    """
+    accept = request.accept_mimetypes
+    return accept["text/html"] > accept["application/json"]
 
 
 def _error_response(message: str, status: int):
@@ -374,9 +397,10 @@ def create_app():
             or accounts.api_token_valid(provided)
         ):
             return None
-        if _is_api_request():
+        if request.path.startswith("/api/") and not _prefers_html():
             return jsonify({"error": "Authentication required."}), 401
-        # A page -- /api/docs included -- sends the browser to sign in.
+        # A browser is sent to sign in, whatever it asked for and whether or
+        # not the path is real.
         target = request.full_path if request.query_string else request.path
         return redirect(url_for("login", next=_safe_next(target)))
 

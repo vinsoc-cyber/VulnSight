@@ -92,6 +92,10 @@ bugs.
   with the methods it takes and an unregistered one 404, so an
   unauthenticated sweep recovered the whole surface. A known path and an
   unknown one now answer the same 401, with the same body, to every method.
+  The *shape* of that refusal is read from the caller's own `Accept` header
+  rather than from which endpoint matched, so `/api/docs` no longer answers
+  a browser with a redirect where an invented path answers JSON: that pair
+  said which of the two exists.
 - **Failed** sign-in attempts are limited per client address
   (`VULNSIGHT_LOGIN_RATE`, default 10 per 5 minutes); successful ones are not
   counted, so a team behind one proxy is not locked out by signing in. A spent

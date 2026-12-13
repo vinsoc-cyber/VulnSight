@@ -1192,11 +1192,14 @@ class TestSignInIsMandatory(_AppCase):
     container healthchecks poll) answer without a session or a bearer token."""
 
     PUBLIC = frozenset({"static", "login", "logout", "api_meta"})
-    # Under /api/ but opened in a browser, so refused like any page.
-    PAGES_UNDER_API = frozenset({"/api/docs"})
+    #: What a browser sends. The shape of a refusal under /api/ is read
+    #: from this and from nothing the server knows, so a real path and an
+    #: invented one cannot be told apart; deciding it per endpoint is what
+    #: made /api/docs answer a 302 where /api/nope answered a 401.
+    BROWSER = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
 
-    def _assert_refused(self, response, path):
-        if path.startswith("/api/") and path not in self.PAGES_UNDER_API:
+    def _assert_refused(self, response, path, *, browser: bool = False):
+        if path.startswith("/api/") and not browser:
             self.assertEqual(response.status_code, 401)
             self.assertEqual(response.get_json(), {"error": "Authentication required."})
         else:
@@ -1217,6 +1220,9 @@ class TestSignInIsMandatory(_AppCase):
             for method in sorted((rule.methods or set()) & {"GET", "POST"}):
                 with self.subTest(method=method, path=path):
                     self._assert_refused(client.open(path, method=method), path)
+                    self._assert_refused(
+                        client.open(path, method=method, headers=self.BROWSER),
+                        path, browser=True)
                     checked += 1
         self.assertGreaterEqual(checked, 15, "the url_map walk found almost nothing")
 
@@ -1280,13 +1286,40 @@ class TestSignInIsMandatory(_AppCase):
 
     def test_the_api_reference_page_sends_an_anonymous_visitor_to_sign_in(self):
         """/api/docs is an HTML page a person opens; a 401 JSON body is not
-        something a browser can do anything with."""
+        something a browser can do anything with. Which it gets is read
+        from the request's own Accept header, so a script asking for the
+        same path still gets the JSON every other /api/ path gives it."""
         client = self._make(signed_in=False)
-        r = client.get("/api/docs")
+        r = client.get("/api/docs", headers=self.BROWSER)
         self.assertEqual(r.status_code, 302)
         location = urlsplit(r.headers["Location"])
         self.assertEqual(location.path, "/login")
         self.assertEqual(parse_qs(location.query)["next"], ["/api/docs"])
+
+        script = client.get("/api/docs")
+        self.assertEqual(script.status_code, 401)
+        self.assertEqual(script.get_json(), {"error": "Authentication required."})
+
+    def test_a_browser_cannot_tell_a_real_api_path_from_an_invented_one(self):
+        """The shape of the refusal used to be chosen per endpoint, so
+        /api/docs answered a browser with a 302 while /api/nope answered
+        401: the pair said which of the two exists. It is chosen by what
+        the caller accepts now, which the server does not know anything
+        about."""
+        client = self._make(signed_in=False)
+        for accept, expected in ((self.BROWSER, 302), ({}, 401)):
+            shapes = set()
+            for path in ("/api/docs", "/api/v1/search", "/api/zzz-not-real"):
+                with self.subTest(path=path, accept=bool(accept)):
+                    r = client.get(path, headers=accept)
+                    self.assertEqual(r.status_code, expected, path)
+                    location = r.headers.get("Location", "")
+                    # The redirect names the path asked for, which the
+                    # caller already knows; everything else must match.
+                    shapes.add((r.status_code, r.get_data() if expected == 401 else b"",
+                                location.split("?")[0]))
+            self.assertEqual(len(shapes), 1,
+                             f"an anonymous caller can tell these apart: {shapes}")
 
     def test_recent_searches_are_kept_per_account(self):
         """History lives in localStorage under one global key, so a second
