@@ -338,11 +338,23 @@ def create_app():
     @app.before_request
     def _auth_check():
         g.user = None
-        # OPTIONS is protocol, not data: it returns Flask's method list and
-        # no application content, and refusing it would only break a
-        # preflight that CSRF already refuses on its own terms.
-        if request.method == "OPTIONS":
-            return None
+        # OPTIONS used to be waved through as "protocol, not data": it
+        # returns no application content, and the only thing that sends one
+        # is a cross-origin preflight, which the CSRF gate refuses anyway.
+        #
+        # What it does return is Flask's automatic `Allow` header, and that
+        # is the route table. Guarded, every method on every path answers
+        # one opaque 401, including a path that does not exist. Exempted,
+        # OPTIONS reached the router: a registered path answered 200 with
+        # `Allow: POST, OPTIONS`, an unregistered one answered 404 `No such
+        # endpoint.`, and the pair is an oracle. A sweep with no
+        # credentials recovered the whole table, `POST /api/jobs` and the
+        # OpenAPI document routes included, none of which the page's own
+        # script ever names.
+        #
+        # Nothing legitimate is lost: this app is same-origin by
+        # construction (`connect-src 'self'`, no CORS headers anywhere), so
+        # no browser it serves has a preflight to send.
         if request.endpoint in _PUBLIC_ENDPOINTS:
             return None
         # No try/except here: a database error raised by these lookups goes
@@ -547,10 +559,21 @@ def create_app():
         password = request.form.get("password") or ""
         # Failed attempts are what is limited, not attempts. Counting every
         # sign-in locked out a team behind one proxy after ten successful
-        # sign-ins in five minutes. So the budget is peeked before any
-        # password is checked -- spent means 429 with no scrypt, even for the
-        # right password, which would otherwise tell a guesser when they hit
-        # it -- and a hit is recorded only once an attempt has failed.
+        # sign-ins in five minutes. Spending happens before any password is
+        # checked -- spent means 429 with no scrypt, even for the right
+        # password, which would otherwise tell a guesser when they hit it --
+        # and a sign-in that succeeds gets its hit back.
+        #
+        # Spend-then-refund rather than peek-then-record, because the peek
+        # and the record were two steps with the expensive part between
+        # them: every attempt already inside scrypt when the budget ran out
+        # still finished, so a concurrent burst bought as many extra
+        # guesses as the server was evaluating at once. Measured against
+        # the live deployment: one failure plus twenty at once were all
+        # evaluated, and only the twenty-second request was refused.
+        # Spending is one atomic statement, so the ceiling now holds
+        # however many arrive together, and the refund can only make the
+        # limiter briefly stricter, never looser.
         #
         # Keyed per client address, not per email: a per-email limit lets
         # anyone lock any user out by failing ten times with their address.
@@ -559,16 +582,16 @@ def create_app():
             app.config.get("LOGIN_LIMITER")
             if app.config.get("RATE_LIMIT_ENABLED", True) else None)
         key = security.client_key(request.remote_addr, request.headers.get("X-Forwarded-For"))
-        if limiter is not None and limiter.exhausted(key):
+        if limiter is not None and not limiter.allow(key):
             return _form("Too many failed sign-in attempts. Wait a few minutes and try again.",
                          429, email, {"Retry-After": str(limiter.window_seconds)})
         user = accounts.authenticate(email, password)
         if user is None:
-            if limiter is not None:
-                limiter.allow(key)
             # One message for unknown email and wrong password: telling them
-            # apart tells an attacker which accounts exist.
+            # apart tells an attacker which accounts exist. The hit stays.
             return _form("Incorrect email or password.", 401, email)
+        if limiter is not None:
+            limiter.refund(key)
         ttl = app.config["SESSION_TTL"]
         token = accounts.create_session(
             user, ttl_seconds=ttl, ip=request.remote_addr,
@@ -898,22 +921,25 @@ def create_app():
             return jsonify({"error": "Enter your password to delete a token."}), 400
         # The same bucket a sign-in spends, because it is the same guess at
         # the same password: a limit of its own would hand a guesser a
-        # second budget. Like sign-in, only a *failure* is counted, so
-        # deleting several tokens in a row cannot lock anyone out.
+        # second budget. Spent then refunded on success, for the reason the
+        # sign-in view gives at length: a peek followed by a record leaves
+        # every attempt already inside scrypt free to finish, so a burst
+        # buys extra guesses. Deleting several tokens in a row still cannot
+        # lock anyone out, because each success gives its hit back.
         limiter = (app.config.get("LOGIN_LIMITER")
                    if app.config.get("RATE_LIMIT_ENABLED", True) else None)
         key = security.client_key(request.remote_addr,
                                   request.headers.get("X-Forwarded-For"))
-        if limiter is not None and limiter.exhausted(key):
+        if limiter is not None and not limiter.allow(key):
             response = jsonify({"error": "Too many failed attempts. "
                                          "Wait a few minutes and try again."})
             response.headers["Retry-After"] = str(limiter.window_seconds)
             return response, 429
         if not accounts.password_matches(person, password):
-            if limiter is not None:
-                limiter.allow(key)
             # The same message a sign-in gives, for the same reason.
             return jsonify({"error": "Incorrect password."}), 403
+        if limiter is not None:
+            limiter.refund(key)
         if not accounts.delete_api_token(token_id, owner=person):
             # The same answer for "no such token" and "not yours": which
             # one it is would say whether an id exists, and the ids are

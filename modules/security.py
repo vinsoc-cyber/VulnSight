@@ -361,15 +361,60 @@ class RateLimiter:
                                exc_info=True)
         return self._allow_local(key)
 
+    def refund(self, key: str) -> None:
+        """Give back the most recent hit for *key*.
+
+        For a limit that should count only some outcomes. A sign-in counts
+        failures, and the obvious way to write that -- peek at the budget,
+        do the work, record a failure afterwards -- is two steps with the
+        expensive part in the middle, so every attempt already inside the
+        password check when the budget ran out still finished. A burst
+        overshot the cap by as many attempts as the server was evaluating
+        at once, which is the one control standing between this form and
+        offline-speed password guessing.
+
+        So the caller spends first and refunds what should not have cost
+        anything. Spending is one atomic statement, so the ceiling holds
+        however many arrive together, and a refusal costs no scrypt at all.
+        The window a refund leaves behind is the opposite of the old one:
+        it can only make the limiter briefly stricter, never looser.
+        """
+        if db.configured():
+            try:
+                self._refund_shared(key)
+            except db.Error:
+                logger.warning("shared rate limit unavailable; counting in-process",
+                               exc_info=True)
+            else:
+                return
+        self._refund_local(key)
+
+    def _refund_shared(self, key: str) -> None:
+        # The newest hit for this key, by ctid, because the rows carry no
+        # id and two hits can share a timestamp.
+        with db.autocommit() as conn:
+            conn.execute(
+                "DELETE FROM rate_limit_hits WHERE ctid = ("
+                "  SELECT ctid FROM rate_limit_hits"
+                "   WHERE scope = %s AND client_key = %s"
+                "   ORDER BY hit_at DESC LIMIT 1)",
+                (self.scope, key),
+            )
+
+    def _refund_local(self, key: str) -> None:
+        with self._lock:
+            bucket = self._hits.get(key)
+            if bucket:
+                bucket.pop()
+
     def exhausted(self, key: str) -> bool:
         """True when *key* has no budget left in the window. Records nothing.
 
-        For a limit that counts only some outcomes -- sign-in counts failures
-        -- the caller peeks here before doing the work and calls allow() only
-        for an outcome that should count. The peek and the later record are
-        two steps, so attempts already being served when the budget runs
-        out can each still finish: a burst overshoots by at most the number
-        of requests the server handles at once.
+        A peek, for a caller that wants to report the state without
+        changing it. It must not be used to gate expensive work: the peek
+        and a later record are two steps, and everything already past the
+        peek when the budget runs out still runs. That is what `refund`
+        exists to replace; see its docstring.
         """
         if db.configured():
             try:

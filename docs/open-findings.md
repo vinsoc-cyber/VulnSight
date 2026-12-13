@@ -136,9 +136,6 @@ ingest batches, and abandon the transaction when it is set.
   down but frozen, so nothing on the socket ever fails) keeps its thread for
   up to the 45 s reply deadline. The deadline cannot go below the 30 s
   statement timeout without cutting off legitimate statements.
-- The sign-in limit checks the budget, then records a failure in a second
-  statement, so a burst can overshoot by as many attempts as the server
-  handles at once (eight threads per worker in the shipped image).
 
 ### Found by the end-to-end QA pass
 

@@ -86,11 +86,22 @@ bugs.
   concurrent attempts. The decoy evaluation for an unknown account queues in
   the same line, so waiting time does not separate real accounts from absent
   ones.
+- Every method is guarded, `OPTIONS` included. It used to be waved through
+  as "protocol, not data", but what it returns is the framework's automatic
+  `Allow` header, which is the route table: a registered path answered 200
+  with the methods it takes and an unregistered one 404, so an
+  unauthenticated sweep recovered the whole surface. A known path and an
+  unknown one now answer the same 401, with the same body, to every method.
 - **Failed** sign-in attempts are limited per client address
   (`VULNSIGHT_LOGIN_RATE`, default 10 per 5 minutes); successful ones are not
   counted, so a team behind one proxy is not locked out by signing in. A spent
   budget is answered `429` (`Retry-After`) before any password is checked, so
-  the right password cannot be confirmed past the limit. The key is the
+  the right password cannot be confirmed past the limit. The budget is spent
+  in one atomic statement *before* the password check and refunded when the
+  sign-in succeeds, rather than peeked first and recorded after: the older
+  order let every attempt already inside scrypt finish, so a concurrent burst
+  bought as many extra guesses as the server was evaluating at once. The key
+  is the
   address rather than the account on purpose: a per-account limit would let
   anyone lock a colleague out, at the cost that users sharing an address share
   one failure budget.
@@ -166,6 +177,12 @@ Follow these if you load real credentials:
 - In Docker, pass secrets as files (`DATABASE_URL_FILE`,
   `VULNSIGHT_SECRET_KEY_FILE`, `GH_TOKEN_FILE`, ...) rather than environment
   variables, which show up in `docker inspect` and `docker compose config`.
+  **This includes anything in `.env`**: `docker compose config` resolves
+  `env_file` too, so it prints every value there in full. Measured, not
+  assumed: that command printed a live production `DATABASE_URL`, password
+  included, during a review of this repository. If a credential is in
+  `.env`, treat running that command as disclosing it, and rotate anything
+  that reached a terminal, a log or a bug report.
 - Compose publishes **`127.0.0.1:5000` only**. Before publishing beyond
   loopback: terminate TLS in front of the app (passwords and session cookies
   cross that connection), set `VULNSIGHT_PUBLIC_HOST` to the name browsers use,

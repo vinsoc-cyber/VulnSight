@@ -50,13 +50,34 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${PORT:-5000}:5000"
+    # Everything in here is printed verbatim by `docker compose config`,
+    # which is the first thing anyone pastes into a bug report. Keep real
+    # credentials out of .env and pass them as *_FILE (see below), or
+    # accept that the command prints them.
     env_file:
       - path: .env
         required: false
     environment:
       HOST: "0.0.0.0"
       PORT: "5000"
-      DATABASE_URL: ${DATABASE_URL:-postgresql://vulnsight:${POSTGRES_PASSWORD:-vulnsight}@db:5432/vulnsight}
+      # DATABASE_URL is deliberately absent here: `env_file: .env` already
+      # carries it in, and naming it twice only added a second place for it
+      # to be read out of. The bundled db service still works with no
+      # DATABASE_URL anywhere, because the entrypoint falls back to it from
+      # a literal it holds itself.
+      #
+      # This does NOT keep it out of `docker compose config`. That command
+      # resolves `env_file` as well, so it prints every value in .env,
+      # DATABASE_URL included, password and all. It is measured, not
+      # assumed: it printed a live production DSN during a review of this
+      # file. The only way a credential stays out of that output is to
+      # never put it in .env:
+      #
+      #   printf %s "$DATABASE_URL" > .pgdsn && chmod 600 .pgdsn
+      #   DATABASE_URL= DATABASE_URL_FILE=/run/secrets/pgdsn docker compose up
+      #
+      # with the `secrets:` blocks below uncommented. Then the config shows
+      # a path and the value never enters any environment but the app's.
       GH_TOKEN: ${GH_TOKEN:-}
       # Preferred over GH_TOKEN above: a value in `environment` is visible
       # in `docker inspect`, /proc/1/environ and `docker compose config`,
@@ -73,6 +94,11 @@ services:
       # set wins over the plain variable (the entrypoint reads it last).
       GH_TOKEN_FILE: ${GH_TOKEN_FILE:-}
       DATABASE_URL_FILE: ${DATABASE_URL_FILE:-}
+      # Says "the database this compose file starts is available"; the
+      # entrypoint only defaults DATABASE_URL to it when this is set, so a
+      # plain `docker run` still refuses to start with no database rather
+      # than looking for a host called `db`.
+      COMPOSE_DB: "1"
       # Decrypts the AI keys stored in the database. Here as well as in
       # .env (env_file above) so `VULNSIGHT_SECRET_KEY=... docker compose up`
       # works the way GH_TOKEN does; the _FILE form keeps it out of

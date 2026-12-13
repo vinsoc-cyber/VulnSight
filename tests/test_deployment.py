@@ -146,18 +146,24 @@ class TestComposeRunsItsOwnDatabase(unittest.TestCase):
     def test_database_url_defaults_to_the_db_service_and_stays_overridable(self):
         """Overridable, so a hosted database is one line in .env. The default
         must use the credentials the db service is created with, or a stock
-        `docker compose up` fails authentication."""
+        `docker compose up` fails authentication.
+
+        The default moved out of `environment:` and into the entrypoint:
+        anything named there is interpolated into the compose file, and
+        `docker compose config` prints that. A literal in a shell script
+        cannot be turned into the operator's real DSN."""
         match = re.search(
-            r"DATABASE_URL:\s*\$\{DATABASE_URL:-postgresql://([^:]+):([^@]+)"
-            r"@db:5432/([^}\s]+)\}",
-            _compose_service("vulnsight"))
-        self.assertIsNotNone(match, "DATABASE_URL does not default to the db service")
+            r'export DATABASE_URL="postgresql://([^:]+):\$\{POSTGRES_PASSWORD:-([^}]+)\}'
+            r'@db:5432/([^"]+)"',
+            _read("docker-entrypoint.sh"))
+        self.assertIsNotNone(match, "nothing defaults DATABASE_URL to the db service")
         assert match is not None
         db = _compose_service("db")
-        for env_name, value in zip(("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"),
-                                   match.groups()):
-            with self.subTest(setting=env_name):
-                self.assertRegex(db, rf"(?m)^\s*{env_name}:\s*{re.escape(value)}\s*$")
+        user, password, database = match.groups()
+        self.assertRegex(db, rf"(?m)^\s*POSTGRES_USER:\s*{re.escape(user)}\s*$")
+        self.assertRegex(db, rf"(?m)^\s*POSTGRES_DB:\s*{re.escape(database)}\s*$")
+        self.assertRegex(
+            db, rf"(?m)^\s*POSTGRES_PASSWORD:\s*\$\{{POSTGRES_PASSWORD:-{re.escape(password)}\}}\s*$")
 
     @unittest.skipUnless(_have_compose(), "docker compose not installed")
     def test_compose_accepts_the_file(self):
@@ -173,8 +179,12 @@ class TestComposeRunsItsOwnDatabase(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         model = json.loads(proc.stdout)
         app = model["services"]["vulnsight"]
-        self.assertEqual(app["environment"]["DATABASE_URL"],
-                         "postgresql://vulnsight:vulnsight@db:5432/vulnsight")
+        # Absent on purpose: naming it here interpolates whatever the
+        # operator has into the compose file, and this command prints it.
+        self.assertIsNone(app["environment"].get("DATABASE_URL"),
+                          "the compose model carries a DSN of its own")
+        self.assertEqual(app["environment"].get("COMPOSE_DB"), "1",
+                         "the entrypoint's fallback is never reached")
         self.assertEqual(app["depends_on"]["db"]["condition"], "service_healthy")
         self.assertTrue(all(p.get("host_ip") == "127.0.0.1" for p in app["ports"]))
         self.assertNotIn("ports", model["services"]["db"])
@@ -586,6 +596,46 @@ class TestDependenciesArePinnedExactly(unittest.TestCase):
         for name in ("Werkzeug", "Jinja2", "MarkupSafe", "itsdangerous"):
             with self.subTest(requirement=name):
                 self.assertIn(name, names)
+
+
+class TestTheComposeFileNamesNoCredentialItNeedNot(unittest.TestCase):
+    """`docker compose config` prints the resolved configuration, which is
+    the first thing anyone pastes into a bug report. It resolves `env_file`
+    as well as `environment`, so a credential in .env is printed whatever
+    this file does; what this file controls is whether it adds a second
+    copy of its own."""
+
+    def test_the_dsn_is_not_interpolated_into_the_environment_block(self):
+        compose = _read("docker-compose.yml")
+        self.assertNotIn("DATABASE_URL: ${DATABASE_URL", compose,
+                         "the operator's DSN is interpolated into the compose file")
+
+    def test_the_bundled_database_default_lives_in_the_entrypoint(self):
+        """A literal in a shell script cannot be turned into somebody's
+        real credential by interpolation."""
+        entrypoint = _read("docker-entrypoint.sh")
+        self.assertIn("postgresql://vulnsight:", entrypoint)
+        self.assertIn("COMPOSE_DB", entrypoint)
+        self.assertIn('COMPOSE_DB: "1"', _read("docker-compose.yml"))
+
+    def test_the_default_applies_to_compose_and_not_to_a_bare_container(self):
+        """`docker run` with no database must still stop with the reason,
+        rather than quietly looking for a host called `db`."""
+        import subprocess
+        for env, expected in (({"COMPOSE_DB": "1"}, 0), ({}, 1)):
+            with self.subTest(env=env):
+                done = subprocess.run(
+                    ["sh", os.path.join(ROOT, "docker-entrypoint.sh"), "true"],
+                    env=env, capture_output=True, text=True)
+                self.assertEqual(done.returncode, expected, done.stdout + done.stderr)
+
+    def test_the_file_says_what_the_command_actually_prints(self):
+        """Measured during a review: it printed a live production DSN. An
+        operator who reads this file should not have to find that out the
+        same way."""
+        compose = _read("docker-compose.yml")
+        self.assertIn("docker compose config", compose)
+        self.assertIn("DATABASE_URL_FILE", compose)
 
 
 class TestTheBaseImageIsPinnedByDigest(unittest.TestCase):
